@@ -1,7 +1,6 @@
 import requests
 import json
 import yfinance as yf
-import FinanceDataReader as fdr
 import pandas as pd
 import re
 from datetime import datetime, timedelta
@@ -45,51 +44,86 @@ def get_stock_price(ticker, date):
 
 def get_top_volume_stocks(date, top_n=10):
     """
-    지정된 날짜의 거래량 상위 N개 종목을 가져옵니다.
+    yfinance를 사용하여 지정된 날짜의 거래량 상위 N개 종목을 가져옵니다.
+    성능을 위해 주요 한국 종목들만 조회합니다.
     :param date: 날짜 (YYYY-MM-DD 형식)
     :param top_n: 상위 몇 개를 가져올지 (기본값: 10)
     :return: (종목 리스트, 에러 메시지)
     """
     try:
-        print("모든 한국 주식 데이터를 조회 중입니다. 이 작업은 다소 시간이 걸릴 수 있습니다...")
-        krx_stocks = fdr.StockListing('KRX')
-        
+        # 미래 날짜 체크
         target_date = pd.to_datetime(date)
-        top_volume_stocks_data = []
-
-        for index, row in krx_stocks.iterrows():
-            code = row['Code'] # 'Symbol' 대신 'Code' 사용
-            name = row['Name']
-
+        today = pd.Timestamp.now()
+        
+        if target_date > today:
+            return None, f"{date}는 미래 날짜입니다. 현재 날짜까지의 데이터만 조회 가능합니다."
+        
+        print(f"{date} 거래량 상위 종목을 조회 중입니다...")
+        
+        # 주요 한국 종목들 (KOSPI/KOSDAQ 대표 종목들)
+        major_korean_stocks = {
+            '005930.KS': '삼성전자',
+            '000660.KS': 'SK하이닉스', 
+            '035420.KS': 'NAVER',
+            '051910.KS': 'LG화학',
+            '006400.KS': '삼성SDI',
+            '035720.KS': '카카오',
+            '207940.KS': '삼성바이오로직스',
+            '005380.KS': '현대차',
+            '000270.KS': '기아',
+            '068270.KS': '셀트리온',
+            '003670.KS': '포스코홀딩스',
+            '096770.KS': 'SK이노베이션',
+            '323410.KS': '카카오뱅크',
+            '017670.KS': 'SK텔레콤',
+            '030200.KS': 'KT',
+            '018260.KS': '삼성에스디에스',
+            '066570.KS': 'LG전자',
+            '003550.KS': 'LG',
+            '012330.KS': '현대모비스',
+            '028260.KS': '삼성물산',
+            '105560.KS': 'KB금융',
+            '055550.KS': '신한지주',
+            '086790.KS': '하나금융지주',
+            '032830.KS': '삼성생명',
+            '010950.KS': 'S-Oil'
+        }
+        
+        volume_data = []
+        
+        for ticker, name in major_korean_stocks.items():
             try:
-                df = fdr.DataReader(code, start=target_date - timedelta(days=7), end=target_date + timedelta(days=1))
+                stock = yf.Ticker(ticker)
+                hist = stock.history(start=target_date - timedelta(days=5), 
+                                   end=target_date + timedelta(days=1))
                 
-                if not df.empty:
-                    df.index = pd.to_datetime(df.index)
+                if not hist.empty:
+                    hist.index = pd.to_datetime(hist.index.date)
                     
-                    if target_date in df.index:
-                        volume = df.loc[target_date]['Volume']
-                        top_volume_stocks_data.append({'Name': name, 'Volume': volume})
+                    if target_date.date() in hist.index.date:
+                        volume = hist.loc[hist.index.date == target_date.date(), 'Volume'].iloc[0]
+                        volume_data.append({'Name': name, 'Volume': volume})
                     else:
-                        df_past = df[df.index < target_date].sort_index(ascending=False)
-                        if not df_past.empty:
-                            volume = df_past.iloc[0]['Volume']
-                            top_volume_stocks_data.append({'Name': name, 'Volume': volume})
-
+                        # 가장 가까운 거래일 데이터 사용
+                        past_data = hist[hist.index.date < target_date.date()]
+                        if not past_data.empty:
+                            latest_volume = past_data['Volume'].iloc[-1]
+                            volume_data.append({'Name': name, 'Volume': latest_volume})
+                            
             except Exception as e:
-                # print(f"Debug: {name} ({code}) 데이터 조회 실패: {e}") # 디버그 출력 제거
-                continue # 오류 발생 시 다음 종목으로 넘어감
-
-        if not top_volume_stocks_data:
-            return None, f"{date} 또는 그 주변 날짜의 거래량 데이터를 찾을 수 없습니다."
-
-        volume_df = pd.DataFrame(top_volume_stocks_data)
+                continue
+        
+        if not volume_data:
+            return None, f"{date}의 거래량 데이터를 찾을 수 없습니다."
+        
+        # 거래량 기준 정렬
+        volume_df = pd.DataFrame(volume_data)
         volume_df = volume_df.sort_values(by='Volume', ascending=False).head(top_n)
         
         return volume_df['Name'].tolist(), None
-
+        
     except Exception as e:
-        return None, f"finance-datareader 오류 발생: {e}"
+        return None, f"yfinance 오류 발생: {e}"
 
 # --------------------------------------------------------------------------
 # Agent Core Logic

@@ -43,12 +43,13 @@ def get_stock_price(ticker, date):
     """
     return get_stock_price_at_date(ticker, date)
 
-def get_top_volume_stocks(date, top_n=10):
+def get_top_volume_stocks(date, top_n=10, market="ALL"):
     """
     pykrx를 사용하여 지정된 날짜의 실제 전체 시장 거래량 상위 N개 종목을 가져옵니다.
     한국거래소 공식 데이터를 사용하므로 100% 정확합니다.
     :param date: 날짜 (YYYY-MM-DD 형식)
     :param top_n: 상위 몇 개를 가져올지 (기본값: 10)
+    :param market: 시장 구분 - "ALL"(전체), "KOSPI", "KOSDAQ" (기본값: "ALL")
     :return: (종목 리스트, 에러 메시지)
     """
     try:
@@ -62,21 +63,37 @@ def get_top_volume_stocks(date, top_n=10):
         # 날짜 형식 변환 (YYYYMMDD)
         date_str = target_date.strftime('%Y%m%d')
         
-        print(f"{date} 전체 시장 거래량 상위 종목을 조회 중입니다...")
+        # 시장 구분에 따른 조회 메시지
+        if market == "ALL":
+            print(f"{date} 전체 시장(KOSPI+KOSDAQ) 거래량 상위 종목을 조회 중입니다...")
+        elif market == "KOSPI":
+            print(f"{date} KOSPI 거래량 상위 종목을 조회 중입니다...")
+        elif market == "KOSDAQ":
+            print(f"{date} KOSDAQ 거래량 상위 종목을 조회 중입니다...")
+        
         print("한국거래소 공식 데이터를 사용하여 정확한 정보를 제공합니다.")
         
-        # KOSPI + KOSDAQ 전체 시장 데이터 조회
+        # 시장별 데이터 조회
         try:
-            # KOSPI 데이터
-            print("KOSPI 데이터 조회 중...")
-            kospi_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+            all_data = pd.DataFrame()
             
-            # KOSDAQ 데이터  
-            print("KOSDAQ 데이터 조회 중...")
-            kosdaq_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
-            
-            # 두 데이터 합치기
-            all_data = pd.concat([kospi_data, kosdaq_data])
+            if market == "ALL":
+                # KOSPI 데이터
+                print("KOSPI 데이터 조회 중...")
+                kospi_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+                # KOSDAQ 데이터  
+                print("KOSDAQ 데이터 조회 중...")
+                kosdaq_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+                # 두 데이터 합치기
+                all_data = pd.concat([kospi_data, kosdaq_data])
+                
+            elif market == "KOSPI":
+                print("KOSPI 데이터 조회 중...")
+                all_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+                
+            elif market == "KOSDAQ":
+                print("KOSDAQ 데이터 조회 중...")
+                all_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
             
             if all_data.empty:
                 return None, f"{date}은 거래일이 아닙니다. 거래일 데이터만 조회 가능합니다."
@@ -87,18 +104,34 @@ def get_top_volume_stocks(date, top_n=10):
             # 상위 N개 종목 선택
             top_stocks = all_data.head(top_n)
             
-            # 티커를 회사명으로 변환
+            # 티커를 회사명으로 변환하고 시장 정보 추가
             stock_names = []
             for ticker in top_stocks.index:
                 try:
                     # 종목명 조회
                     company_name = stock.get_market_ticker_name(ticker)
-                    stock_names.append(company_name)
+                    
+                    # 시장 구분 표시 (전체 조회 시에만)
+                    if market == "ALL":
+                        # 티커로 시장 구분 (KOSPI는 6자리, KOSDAQ는 일반적으로 6자리이지만 구분 로직 필요)
+                        try:
+                            # KOSPI 종목인지 확인
+                            kospi_check = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+                            if ticker in kospi_check.index:
+                                stock_names.append(f"{company_name} (KOSPI)")
+                            else:
+                                stock_names.append(f"{company_name} (KOSDAQ)")
+                        except:
+                            stock_names.append(company_name)
+                    else:
+                        stock_names.append(company_name)
+                        
                 except:
                     # 조회 실패 시 티커 그대로 사용
                     stock_names.append(ticker)
             
-            print(f"총 {len(all_data)}개 종목 중 거래량 상위 {top_n}개 종목을 선별했습니다.")
+            market_desc = "전체 시장" if market == "ALL" else market
+            print(f"{market_desc}에서 총 {len(all_data)}개 종목 중 거래량 상위 {top_n}개 종목을 선별했습니다.")
             
             return stock_names, None
             
@@ -108,7 +141,7 @@ def get_top_volume_stocks(date, top_n=10):
             return get_fallback_volume_stocks(date, top_n)
             
     except Exception as e:
-        return None, f"전체 시장 거래량 조회 중 오류 발생: {e}"
+        return None, f"거래량 조회 중 오류 발생: {e}"
 
 def get_fallback_volume_stocks(date, top_n):
     """
@@ -276,18 +309,29 @@ def run_stock_agent(user_query: str):
             return call_clova_api(fail_prompt)
 
     elif intent == "get_top_volume_stocks" and date_to_check != "없음":
-        print(f"2단계: 도구 사용 - get_top_volume_stocks(date='{date_to_check}')")
-        print("pykrx를 사용하여 전체 시장 거래량 데이터를 조회합니다...")
+        # 사용자 질문에서 시장 구분 의도 파악
+        market = "ALL"  # 기본값: 전체 시장
+        market_desc = "전체 시장"
         
-        top_stocks, error_message = get_top_volume_stocks(date_to_check)
+        if "코스피" in user_query or "KOSPI" in user_query.upper():
+            market = "KOSPI"
+            market_desc = "KOSPI"
+        elif "코스닥" in user_query or "KOSDAQ" in user_query.upper():
+            market = "KOSDAQ"
+            market_desc = "KOSDAQ"
+        
+        print(f"2단계: 도구 사용 - get_top_volume_stocks(date='{date_to_check}', market='{market}')")
+        print(f"pykrx를 사용하여 {market_desc} 거래량 데이터를 조회합니다...")
+        
+        top_stocks, error_message = get_top_volume_stocks(date_to_check, market=market)
 
         if top_stocks:
-            fact = f"{date_to_check} 기준 전체 시장 거래량 상위 10개 종목은 다음과 같습니다: {', '.join(top_stocks)}"
+            fact = f"{date_to_check} 기준 {market_desc} 거래량 상위 10개 종목은 다음과 같습니다: {', '.join(top_stocks)}"
             final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
             print("3단계: 최종 답변 생성 중...")
             return call_clova_api(final_prompt)
         else:
-            fail_prompt = f"{date_to_check}의 거래량 상위 종목 조회에 실패했습니다. {error_message} 이 상황을 사용자에게 친절하게 설명해주세요."
+            fail_prompt = f"{date_to_check}의 {market_desc} 거래량 상위 종목 조회에 실패했습니다. {error_message} 이 상황을 사용자에게 친절하게 설명해주세요."
             print("3단계: 거래량 조회 실패에 대한 답변 생성 중...")
             return call_clova_api(fail_prompt)
 

@@ -249,7 +249,7 @@ def get_top_volume_stocks_pykrx(date: str, top_n: int = 10, market: str = "ALL")
         print(f"pykrx 조회 중 오류 발생: {e}")
         return get_fallback_volume_stocks(date, top_n)
 
-def get_volume_change_stocks(date: str, threshold_percent: float) -> Tuple[Optional[List[str]], Optional[str]]:
+def get_volume_change_stocks(date: str, threshold_percent: float, market: str = "ALL") -> Tuple[Optional[List[str]], Optional[str]]:
     """전날 대비 거래량이 특정 % 이상 증가한 종목들을 조회"""
     try:
         target_date = pd.to_datetime(date)
@@ -264,18 +264,26 @@ def get_volume_change_stocks(date: str, threshold_percent: float) -> Tuple[Optio
         date_str = target_date.strftime('%Y%m%d')
         prev_date_str = prev_date.strftime('%Y%m%d')
         
-        print(f"거래량 변화 분석: {prev_date_str} -> {date_str} (기준: {threshold_percent}% 이상)")
+        market_desc = "전체 시장" if market == "ALL" else market
+        print(f"거래량 변화 분석: {prev_date_str} -> {date_str} ({market_desc}, 기준: {threshold_percent}% 이상)")
         
         # 현재 날짜와 전날 데이터 조회
-        current_kospi = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
-        current_kosdaq = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+        current_data = pd.DataFrame()
+        prev_data = pd.DataFrame()
         
-        prev_kospi = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSPI")
-        prev_kosdaq = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSDAQ")
-        
-        # 데이터 결합
-        current_data = pd.concat([current_kospi, current_kosdaq])
-        prev_data = pd.concat([prev_kospi, prev_kosdaq])
+        if market == "ALL":
+            current_kospi = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+            current_kosdaq = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+            prev_kospi = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSPI")
+            prev_kosdaq = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSDAQ")
+            current_data = pd.concat([current_kospi, current_kosdaq])
+            prev_data = pd.concat([prev_kospi, prev_kosdaq])
+        elif market == "KOSPI":
+            current_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+            prev_data = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSPI")
+        elif market == "KOSDAQ":
+            current_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+            prev_data = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSDAQ")
         
         if current_data.empty or prev_data.empty:
             return None, f"데이터 조회 실패: {date} 또는 전날 데이터를 찾을 수 없습니다."
@@ -327,15 +335,20 @@ def get_volume_change_stocks(date: str, threshold_percent: float) -> Tuple[Optio
         # 변화율 기준으로 정렬
         volume_change_stocks.sort(key=lambda x: x['change_percent'], reverse=True)
         
+        # 결과 개수 제한 (최대 20개)
+        max_results = 20
+        limited_stocks = volume_change_stocks[:max_results]
+        
         # 결과 포맷팅
         result_list = []
-        for stock_info in volume_change_stocks:
+        for stock_info in limited_stocks:
             result_list.append(
                 f"{stock_info['name']} (거래량: {stock_info['volume_str']}, "
                 f"전일대비: +{stock_info['change_percent']:.1f}%)"
             )
         
-        print(f"조건을 만족하는 종목 {len(volume_change_stocks)}개 발견")
+        total_count = len(volume_change_stocks)
+        print(f"조건을 만족하는 종목 {total_count}개 발견 (상위 {min(max_results, total_count)}개 표시)")
         return result_list, None
         
     except Exception as e:
@@ -485,18 +498,45 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional
                     print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
                     break
     
-    # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상)
-    volume_change_pattern = r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목'
-    volume_change_match = re.search(volume_change_pattern, user_query_lower)
-    if volume_change_match:
-        threshold = float(volume_change_match.group(1))
-        if date_to_check == "없음":
-            date_to_check = datetime.now().strftime('%Y-%m-%d')
-        return "get_volume_change_stocks", "없음", "없음", date_to_check, threshold
+    # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상) - 다양한 패턴 지원
+    volume_change_patterns = [
+        r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'거래량.*오늘.*기준.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*오늘.*기준.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*오늘.*기준.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'거래량.*오늘.*기준.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*오늘.*기준.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*오늘.*기준.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*오른',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*상승',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*증가'
+    ]
     
-    # 거래량 상위 종목 질문인지 확인
+    for pattern in volume_change_patterns:
+        volume_change_match = re.search(pattern, user_query_lower)
+        if volume_change_match:
+            threshold = float(volume_change_match.group(1))
+            if date_to_check == "없음":
+                date_to_check = datetime.now().strftime('%Y-%m-%d')
+            return "get_volume_change_stocks", "없음", "없음", date_to_check, threshold
+    
+    # 거래량 상위 종목 질문인지 확인 (거래량 변화 패턴이 아닌 경우에만)
     volume_keywords = ["거래량", "상위", "탑", "top", "많이", "인기"]
-    if any(keyword in user_query_lower for keyword in volume_keywords) and date_to_check != "없음":
+    exclude_keywords = ["%", "이상", "오른", "상승", "증가", "전일", "전날"]  # 거래량 변화 키워드
+    
+    # 거래량 변화가 아닌 단순 거래량 상위 종목 질문인지 확인
+    has_volume_keywords = any(keyword in user_query_lower for keyword in volume_keywords)
+    has_exclude_keywords = any(keyword in user_query_lower for keyword in exclude_keywords)
+    
+    if has_volume_keywords and not has_exclude_keywords and date_to_check != "없음":
         return "get_top_volume_stocks", "없음", "없음", date_to_check, None
     
     # 회사명과 티커 매핑 (주요 종목들)
@@ -655,10 +695,11 @@ def get_volume_change_node(state: AgentState) -> AgentState:
     
     date = state["date"]
     threshold_percent = state["threshold_percent"]
+    market = state["market"]
     
-    print(f"도구 사용: get_volume_change_stocks(date='{date}', threshold_percent={threshold_percent})")
+    print(f"도구 사용: get_volume_change_stocks(date='{date}', threshold_percent={threshold_percent}, market='{market}')")
     
-    volume_change_stocks, error_message = get_volume_change_stocks(date, threshold_percent)
+    volume_change_stocks, error_message = get_volume_change_stocks(date, threshold_percent, market)
     
     if volume_change_stocks:
         state.update({
@@ -706,9 +747,13 @@ def generate_response_node(state: AgentState) -> AgentState:
         elif intent == "get_volume_change_stocks" and success:
             date = state["date"]
             threshold_percent = state["threshold_percent"]
+            market = state["market"]
             volume_change_stocks = state["volume_change_stocks"]
             
-            fact = f"{date} 기준 전날 대비 거래량이 {threshold_percent}% 이상 증가한 종목들: {', '.join(volume_change_stocks)}"
+            market_desc = "전체 시장" if market == "ALL" else market
+            total_count = len(volume_change_stocks)
+            
+            fact = f"{date} 기준 {market_desc}에서 전날 대비 거래량이 {threshold_percent}% 이상 증가한 종목들 (상위 {total_count}개 표시): {', '.join(volume_change_stocks)}"
             final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
             
         elif not success:
@@ -734,7 +779,9 @@ def generate_response_node(state: AgentState) -> AgentState:
             market_desc = "전체 시장" if state["market"] == "ALL" else state["market"]
             final_answer = f"{state['date']} {market_desc} 거래량 상위 종목: {', '.join(state['top_stocks'])}"
         elif intent == "get_volume_change_stocks" and success:
-            final_answer = f"{state['date']} 기준 전날 대비 거래량이 {state['threshold_percent']}% 이상 증가한 종목: {', '.join(state['volume_change_stocks'])}"
+            market_desc = "전체 시장" if state["market"] == "ALL" else state["market"]
+            total_count = len(state['volume_change_stocks'])
+            final_answer = f"{state['date']} 기준 {market_desc}에서 전날 대비 거래량이 {state['threshold_percent']}% 이상 증가한 종목 (상위 {total_count}개): {', '.join(state['volume_change_stocks'])}"
         else:
             final_answer = "죄송합니다. 요청하신 정보를 조회하는데 문제가 발생했습니다."
     

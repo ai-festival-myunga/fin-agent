@@ -67,6 +67,51 @@ def get_clova_llm():
 def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
     """지정된 티커와 날짜의 주식 종가를 가져옵니다."""
     try:
+        # 먼저 pykrx로 한국 주식 데이터 조회 시도
+        if ticker.endswith('.KS') or ticker.endswith('.KQ'):
+            try:
+                # 티커에서 숫자 부분만 추출
+                ticker_num = ticker.split('.')[0]
+                target_date = pd.to_datetime(date)
+                
+                # 주말이나 휴일인 경우 가장 최근 거래일로 조정
+                attempts = 0
+                max_attempts = 10
+                
+                while attempts < max_attempts:
+                    date_str = target_date.strftime('%Y%m%d')
+                    
+                    # 주말인지 확인
+                    if target_date.weekday() >= 5:
+                        target_date = target_date - pd.Timedelta(days=target_date.weekday()-4)
+                        attempts += 1
+                        continue
+                    
+                    try:
+                        # pykrx로 종가 조회
+                        if ticker.endswith('.KS'):
+                            df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+                        else:
+                            df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+                        
+                        if not df.empty and ticker_num in df.index:
+                            close_price = df.loc[ticker_num, '종가']
+                            if target_date.strftime('%Y-%m-%d') != date:
+                                print(f"Info: {date}은 거래일이 아닙니다. 가장 가까운 거래일인 {target_date.strftime('%Y-%m-%d')}의 데이터를 사용합니다.")
+                            return float(close_price)
+                    except Exception as e:
+                        pass
+                    
+                    # 하루 전으로 이동
+                    target_date = target_date - pd.Timedelta(days=1)
+                    attempts += 1
+                
+                print(f"pykrx에서 {ticker} 데이터를 찾을 수 없습니다. yfinance로 대체합니다.")
+                
+            except Exception as e:
+                print(f"pykrx 조회 실패: {e}. yfinance로 대체합니다.")
+        
+        # yfinance로 조회
         stock_yf = yf.Ticker(ticker)
         hist = stock_yf.history(start=date, end=(pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
         
@@ -82,7 +127,7 @@ def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
                 return latest_price
             return None
     except Exception as e:
-        print(f"yfinance 오류 발생: {e}")
+        print(f"주가 조회 오류 발생: {e}")
         return None
 
 def get_top_volume_stocks_pykrx(date: str, top_n: int = 10, market: str = "ALL") -> Tuple[Optional[List[str]], Optional[str]]:
@@ -93,6 +138,46 @@ def get_top_volume_stocks_pykrx(date: str, top_n: int = 10, market: str = "ALL")
         
         if target_date > today:
             return None, f"{date}는 미래 날짜입니다. 현재 날짜까지의 데이터만 조회 가능합니다."
+        
+        # 주말이나 휴일인 경우 가장 최근 거래일로 조정
+        original_date = target_date
+        attempts = 0
+        max_attempts = 10
+        
+        while attempts < max_attempts:
+            date_str = target_date.strftime('%Y%m%d')
+            
+            # 주말인지 확인 (토요일: 5, 일요일: 6)
+            if target_date.weekday() >= 5:
+                # 주말이면 금요일로 이동
+                target_date = target_date - pd.Timedelta(days=target_date.weekday()-4)
+                attempts += 1
+                continue
+            
+            # 데이터 조회 시도
+            try:
+                if market == "ALL":
+                    kospi_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+                    kosdaq_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+                    if not kospi_data.empty or not kosdaq_data.empty:
+                        break
+                else:
+                    test_data = stock.get_market_ohlcv_by_ticker(date_str, market=market)
+                    if not test_data.empty:
+                        break
+            except:
+                pass
+            
+            # 데이터가 없으면 하루 전으로 이동
+            target_date = target_date - pd.Timedelta(days=1)
+            attempts += 1
+        
+        if attempts >= max_attempts:
+            return None, f"{date} 근처의 거래일 데이터를 찾을 수 없습니다."
+        
+        # 날짜가 조정되었으면 알림
+        if target_date.date() != original_date.date():
+            print(f"Info: {original_date.strftime('%Y-%m-%d')}은 비거래일입니다. 가장 가까운 거래일인 {target_date.strftime('%Y-%m-%d')}의 데이터를 사용합니다.")
         
         date_str = target_date.strftime('%Y%m%d')
         
@@ -128,26 +213,37 @@ def get_top_volume_stocks_pykrx(date: str, top_n: int = 10, market: str = "ALL")
         all_data = all_data.sort_values('거래량', ascending=False)
         top_stocks = all_data.head(top_n)
         
-        # 티커를 회사명으로 변환하고 시장 정보 추가
+        # 티커를 회사명으로 변환하고 시장 정보 및 거래량 정보 추가
         stock_names = []
         for ticker in top_stocks.index:
             try:
                 company_name = stock.get_market_ticker_name(ticker)
+                volume = top_stocks.loc[ticker, '거래량']
+                
+                # 거래량을 읽기 쉬운 형태로 변환
+                if volume >= 100000000:  # 1억 이상
+                    volume_str = f"{volume/100000000:.1f}억주"
+                elif volume >= 10000:  # 1만 이상
+                    volume_str = f"{volume/10000:.1f}만주"
+                else:
+                    volume_str = f"{volume:,}주"
                 
                 # 시장 구분 표시 (전체 조회 시에만)
                 if market == "ALL":
                     try:
                         kospi_check = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
                         if ticker in kospi_check.index:
-                            stock_names.append(f"{company_name} (KOSPI)")
+                            stock_names.append(f"{company_name} (KOSPI, {volume_str})")
                         else:
-                            stock_names.append(f"{company_name} (KOSDAQ)")
+                            stock_names.append(f"{company_name} (KOSDAQ, {volume_str})")
                     except:
-                        stock_names.append(company_name)
+                        stock_names.append(f"{company_name} ({volume_str})")
                 else:
-                    stock_names.append(company_name)
+                    stock_names.append(f"{company_name} ({volume_str})")
             except:
-                stock_names.append(ticker)
+                volume = top_stocks.loc[ticker, '거래량']
+                volume_str = f"{volume:,}주"
+                stock_names.append(f"{ticker} ({volume_str})")
         
         market_desc = "전체 시장" if market == "ALL" else market
         print(f"{market_desc}에서 총 {len(all_data)}개 종목 중 거래량 상위 {top_n}개 종목을 선별했습니다.")
@@ -162,56 +258,61 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     """pykrx가 실패했을 때 사용하는 대체 방법"""
     print("대체 방법으로 주요 종목들을 조회합니다...")
     
-    # 주요 한국 종목들 (백업용)
+    # 주요 한국 종목들 (백업용) - 더 많은 종목 추가
     major_korean_stocks = {
-        '005930.KS': '삼성전자',
-        '000660.KS': 'SK하이닉스', 
-        '035420.KS': 'NAVER',
-        '051910.KS': 'LG화학',
-        '006400.KS': '삼성SDI',
-        '035720.KS': '카카오',
-        '207940.KS': '삼성바이오로직스',
-        '005380.KS': '현대차',
-        '000270.KS': '기아',
-        '068270.KS': '셀트리온',
-        '003670.KS': '포스코홀딩스',
-        '096770.KS': 'SK이노베이션',
-        '323410.KS': '카카오뱅크',
-        '017670.KS': 'SK텔레콤',
-        '030200.KS': 'KT',
-        '018260.KS': '삼성에스디에스',
-        '066570.KS': 'LG전자',
-        '003550.KS': 'LG',
-        '012330.KS': '현대모비스',
-        '028260.KS': '삼성물산',
-        '105560.KS': 'KB금융',
-        '055550.KS': '신한지주',
-        '086790.KS': '하나금융지주',
-        '032830.KS': '삼성생명',
-        '010950.KS': 'S-Oil'
+        # 대형주
+        '005930.KS': '삼성전자', '000660.KS': 'SK하이닉스', '035420.KS': 'NAVER',
+        '051910.KS': 'LG화학', '006400.KS': '삼성SDI', '035720.KS': '카카오',
+        '207940.KS': '삼성바이오로직스', '005380.KS': '현대차', '000270.KS': '기아',
+        '068270.KS': '셀트리온', '003670.KS': '포스코홀딩스', '096770.KS': 'SK이노베이션',
+        '323410.KS': '카카오뱅크', '017670.KS': 'SK텔레콤', '030200.KS': 'KT',
+        '018260.KS': '삼성에스디에스', '066570.KS': 'LG전자', '003550.KS': 'LG',
+        '012330.KS': '현대모비스', '028260.KS': '삼성물산', '105560.KS': 'KB금융',
+        '055550.KS': '신한지주', '086790.KS': '하나금융지주', '032830.KS': '삼성생명',
+        '010950.KS': 'S-Oil', '034730.KS': 'SK', '015760.KS': '한국전력',
+        '009150.KS': '삼성전기', '011070.KS': 'LG이노텍', '047050.KS': '포스코인터내셔널',
+        # 중형주
+        '036570.KS': '엔씨소프트', '251270.KS': '넷마블', '112040.KS': '위메이드',
+        '078930.KS': 'GS', '010130.KS': '고려아연', '000810.KS': '삼성화재',
+        '005490.KS': 'POSCO홀딩스', '161390.KS': '한국타이어앤테크놀로지',
+        '034020.KS': '두산에너빌리티', '000720.KS': '현대건설'
     }
     
     target_date = pd.to_datetime(date)
     volume_data = []
     
+    # 더 나은 날짜 조정 로직
+    adjusted_date = target_date
+    attempts = 0
+    max_attempts = 10
+    
+    while attempts < max_attempts:
+        if adjusted_date.weekday() < 5:  # 평일인 경우
+            break
+        adjusted_date = adjusted_date - pd.Timedelta(days=1)
+        attempts += 1
+    
+    print(f"거래량 조회 대상 날짜: {adjusted_date.strftime('%Y-%m-%d')}")
+    
     for ticker, name in major_korean_stocks.items():
         try:
             stock_yf = yf.Ticker(ticker)
-            hist = stock_yf.history(start=target_date - timedelta(days=5), 
-                               end=target_date + timedelta(days=1))
+            # 더 넓은 범위로 데이터 조회
+            hist = stock_yf.history(start=adjusted_date - timedelta(days=7), 
+                               end=adjusted_date + timedelta(days=1))
             
             if not hist.empty:
                 hist.index = pd.to_datetime(hist.index.date)
                 
-                if target_date.date() in hist.index.date:
-                    volume = hist.loc[hist.index.date == target_date.date(), 'Volume'].iloc[0]
-                    volume_data.append({'Name': name, 'Volume': volume})
+                if adjusted_date.date() in hist.index.date:
+                    volume = hist.loc[hist.index.date == adjusted_date.date(), 'Volume'].iloc[0]
+                    volume_data.append({'Name': name, 'Volume': volume, 'Ticker': ticker})
                 else:
                     # 가장 가까운 거래일 데이터 사용
-                    past_data = hist[hist.index.date < target_date.date()]
+                    past_data = hist[hist.index.date <= adjusted_date.date()]
                     if not past_data.empty:
                         latest_volume = past_data['Volume'].iloc[-1]
-                        volume_data.append({'Name': name, 'Volume': latest_volume})
+                        volume_data.append({'Name': name, 'Volume': latest_volume, 'Ticker': ticker})
                         
         except Exception as e:
             continue
@@ -223,9 +324,21 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     volume_df = pd.DataFrame(volume_data)
     volume_df = volume_df.sort_values(by='Volume', ascending=False).head(top_n)
     
+    # 결과 포맷팅
+    result_names = []
+    for _, row in volume_df.iterrows():
+        volume = row['Volume']
+        if volume >= 100000000:  # 1억 이상
+            volume_str = f"{volume/100000000:.1f}억주"
+        elif volume >= 10000:  # 1만 이상
+            volume_str = f"{volume/10000:.1f}만주"
+        else:
+            volume_str = f"{volume:,}주"
+        result_names.append(f"{row['Name']} ({volume_str})")
+    
     print(f"대체 방법으로 {len(volume_data)}개 주요 종목 중 상위 {top_n}개를 선별했습니다.")
     
-    return volume_df['Name'].tolist(), None
+    return result_names, None
 
 def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
     """간단한 패턴 매칭으로 의도 분석"""
@@ -240,12 +353,49 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
     ]
     
     date_to_check = "없음"
-    for pattern in date_patterns:
-        match = re.search(pattern, user_query)
-        if match:
-            year, month, day = match.groups()
-            date_to_check = f"{year}-{month.zfill(2)}-{day.zfill(2)}"
-            break
+    
+    # "오늘" 키워드 처리
+    today_keywords = ["오늘", "today", "현재", "지금"]
+    if any(keyword in user_query_lower for keyword in today_keywords):
+        today = datetime.now()
+        date_to_check = today.strftime('%Y-%m-%d')
+        print(f"'오늘' 키워드 감지: {date_to_check}")
+    else:
+        # 명시적인 날짜 패턴 추출
+        for pattern in date_patterns:
+            match = re.search(pattern, user_query)
+            if match:
+                year, month, day = match.groups()
+                date_to_check = f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+                break
+    
+    # 상대적 날짜 표현 처리
+    if date_to_check == "없음":
+        relative_patterns = [
+            (r'어제', -1),
+            (r'그제', -2),
+            (r'이틀전', -2),
+            (r'사흘전', -3),
+            (r'일주일전', -7),
+            (r'(\d+)일전', lambda m: -int(m.group(1))),
+            (r'최근', -1)  # 최근은 어제로 해석
+        ]
+        
+        for pattern, days_offset in relative_patterns:
+            if callable(days_offset):
+                match = re.search(pattern, user_query_lower)
+                if match:
+                    offset = days_offset(match)
+                    target_date = datetime.now() + timedelta(days=offset)
+                    date_to_check = target_date.strftime('%Y-%m-%d')
+                    print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
+                    break
+            else:
+                if re.search(pattern, user_query_lower):
+                    target_date = datetime.now() + timedelta(days=days_offset)
+                    date_to_check = target_date.strftime('%Y-%m-%d')
+                    print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
+                    break
     
     # 거래량 상위 종목 질문인지 확인
     volume_keywords = ["거래량", "상위", "탑", "top", "많이", "인기"]

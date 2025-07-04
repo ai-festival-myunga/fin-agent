@@ -24,10 +24,12 @@ class AgentState(TypedDict):
     ticker: str
     date: str
     market: str  # "ALL", "KOSPI", "KOSDAQ"
+    threshold_percent: Optional[float]  # TASK 2용 거래량 증가율 기준
     
     # 데이터 조회 결과
     stock_price: Optional[float]
     top_stocks: Optional[List[str]]
+    volume_change_stocks: Optional[List[str]]  # TASK 2용 거래량 변화 종목들
     error_message: Optional[str]
     
     # 최종 응답
@@ -247,6 +249,99 @@ def get_top_volume_stocks_pykrx(date: str, top_n: int = 10, market: str = "ALL")
         print(f"pykrx 조회 중 오류 발생: {e}")
         return get_fallback_volume_stocks(date, top_n)
 
+def get_volume_change_stocks(date: str, threshold_percent: float) -> Tuple[Optional[List[str]], Optional[str]]:
+    """전날 대비 거래량이 특정 % 이상 증가한 종목들을 조회"""
+    try:
+        target_date = pd.to_datetime(date)
+        prev_date = target_date - pd.Timedelta(days=1)
+        
+        # 주말 처리
+        while target_date.weekday() >= 5:
+            target_date = target_date - pd.Timedelta(days=1)
+        while prev_date.weekday() >= 5:
+            prev_date = prev_date - pd.Timedelta(days=1)
+        
+        date_str = target_date.strftime('%Y%m%d')
+        prev_date_str = prev_date.strftime('%Y%m%d')
+        
+        print(f"거래량 변화 분석: {prev_date_str} -> {date_str} (기준: {threshold_percent}% 이상)")
+        
+        # 현재 날짜와 전날 데이터 조회
+        current_kospi = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+        current_kosdaq = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+        
+        prev_kospi = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSPI")
+        prev_kosdaq = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSDAQ")
+        
+        # 데이터 결합
+        current_data = pd.concat([current_kospi, current_kosdaq])
+        prev_data = pd.concat([prev_kospi, prev_kosdaq])
+        
+        if current_data.empty or prev_data.empty:
+            return None, f"데이터 조회 실패: {date} 또는 전날 데이터를 찾을 수 없습니다."
+        
+        # 거래량 변화 계산
+        volume_change_stocks = []
+        
+        for ticker in current_data.index:
+            if ticker in prev_data.index:
+                current_volume = current_data.loc[ticker, '거래량']
+                prev_volume = prev_data.loc[ticker, '거래량']
+                
+                if prev_volume > 0:
+                    change_percent = ((current_volume - prev_volume) / prev_volume) * 100
+                    
+                    if change_percent >= threshold_percent:
+                        try:
+                            company_name = stock.get_market_ticker_name(ticker)
+                            
+                            # 거래량 정보 포맷팅
+                            if current_volume >= 100000000:
+                                volume_str = f"{current_volume/100000000:.1f}억주"
+                            elif current_volume >= 10000:
+                                volume_str = f"{current_volume/10000:.1f}만주"
+                            else:
+                                volume_str = f"{current_volume:,}주"
+                            
+                            volume_change_stocks.append({
+                                'name': company_name,
+                                'ticker': ticker,
+                                'change_percent': change_percent,
+                                'current_volume': current_volume,
+                                'prev_volume': prev_volume,
+                                'volume_str': volume_str
+                            })
+                        except:
+                            volume_change_stocks.append({
+                                'name': ticker,
+                                'ticker': ticker,
+                                'change_percent': change_percent,
+                                'current_volume': current_volume,
+                                'prev_volume': prev_volume,
+                                'volume_str': f"{current_volume:,}주"
+                            })
+        
+        if not volume_change_stocks:
+            return None, f"전날 대비 거래량이 {threshold_percent}% 이상 증가한 종목이 없습니다."
+        
+        # 변화율 기준으로 정렬
+        volume_change_stocks.sort(key=lambda x: x['change_percent'], reverse=True)
+        
+        # 결과 포맷팅
+        result_list = []
+        for stock_info in volume_change_stocks:
+            result_list.append(
+                f"{stock_info['name']} (거래량: {stock_info['volume_str']}, "
+                f"전일대비: +{stock_info['change_percent']:.1f}%)"
+            )
+        
+        print(f"조건을 만족하는 종목 {len(volume_change_stocks)}개 발견")
+        return result_list, None
+        
+    except Exception as e:
+        print(f"거래량 변화 분석 중 오류 발생: {e}")
+        return None, f"거래량 변화 분석 중 오류가 발생했습니다: {str(e)}"
+
 def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str]], Optional[str]]:
     """pykrx가 실패했을 때 사용하는 대체 방법"""
     print("대체 방법으로 주요 종목들을 조회합니다...")
@@ -333,7 +428,7 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     
     return result_names, None
 
-def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
+def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional[float]]:
     """간단한 패턴 매칭으로 의도 분석"""
     user_query_lower = user_query.lower()
     
@@ -390,10 +485,19 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
                     print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
                     break
     
+    # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상)
+    volume_change_pattern = r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목'
+    volume_change_match = re.search(volume_change_pattern, user_query_lower)
+    if volume_change_match:
+        threshold = float(volume_change_match.group(1))
+        if date_to_check == "없음":
+            date_to_check = datetime.now().strftime('%Y-%m-%d')
+        return "get_volume_change_stocks", "없음", "없음", date_to_check, threshold
+    
     # 거래량 상위 종목 질문인지 확인
     volume_keywords = ["거래량", "상위", "탑", "top", "많이", "인기"]
     if any(keyword in user_query_lower for keyword in volume_keywords) and date_to_check != "없음":
-        return "get_top_volume_stocks", "없음", "없음", date_to_check
+        return "get_top_volume_stocks", "없음", "없음", date_to_check, None
     
     # 회사명과 티커 매핑 (주요 종목들)
     company_ticker_map = {
@@ -412,9 +516,9 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
         if company_name in user_query_lower:
             price_keywords = ["주가", "종가", "가격", "얼마"]
             if any(keyword in user_query_lower for keyword in price_keywords) and date_to_check != "없음":
-                return "get_stock_price", company_name, ticker, date_to_check
+                return "get_stock_price", company_name, ticker, date_to_check, None
     
-    return "general_question", "없음", "없음", date_to_check
+    return "general_question", "없음", "없음", date_to_check, None
 
 # --------------------------------------------------------------------------
 # LangGraph 노드들
@@ -426,7 +530,7 @@ def analyze_intent_node(state: AgentState) -> AgentState:
     user_query = state["user_query"]
     
     # 먼저 간단한 패턴 매칭으로 의도 분석 시도
-    intent, company_name, ticker, date_to_check = analyze_intent_simple(user_query)
+    intent, company_name, ticker, date_to_check, threshold_percent = analyze_intent_simple(user_query)
     
     # 패턴 매칭이 실패하면 LLM 사용
     if intent == "general_question" and any(keyword in user_query.lower() for keyword in ["거래량", "주가", "종가"]):
@@ -486,6 +590,7 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         "ticker": ticker,
         "date": date_to_check,
         "market": market,
+        "threshold_percent": threshold_percent,
         "step": "intent_analyzed"
     })
     
@@ -544,6 +649,32 @@ def get_volume_stocks_node(state: AgentState) -> AgentState:
     
     return state
 
+def get_volume_change_node(state: AgentState) -> AgentState:
+    """거래량 변화 종목을 조회하는 노드 (TASK 2)"""
+    print("📊 2단계: 거래량 변화 종목 조회 중...")
+    
+    date = state["date"]
+    threshold_percent = state["threshold_percent"]
+    
+    print(f"도구 사용: get_volume_change_stocks(date='{date}', threshold_percent={threshold_percent})")
+    
+    volume_change_stocks, error_message = get_volume_change_stocks(date, threshold_percent)
+    
+    if volume_change_stocks:
+        state.update({
+            "volume_change_stocks": volume_change_stocks,
+            "success": True,
+            "step": "volume_change_retrieved"
+        })
+    else:
+        state.update({
+            "error_message": error_message,
+            "success": False,
+            "step": "volume_change_failed"
+        })
+    
+    return state
+
 def generate_response_node(state: AgentState) -> AgentState:
     """최종 응답을 생성하는 노드"""
     print("✨ 3단계: 최종 답변 생성 중...")
@@ -572,6 +703,14 @@ def generate_response_node(state: AgentState) -> AgentState:
             fact = f"{date} 기준 {market_desc} 거래량 상위 10개 종목은 다음과 같습니다: {', '.join(top_stocks)}"
             final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
             
+        elif intent == "get_volume_change_stocks" and success:
+            date = state["date"]
+            threshold_percent = state["threshold_percent"]
+            volume_change_stocks = state["volume_change_stocks"]
+            
+            fact = f"{date} 기준 전날 대비 거래량이 {threshold_percent}% 이상 증가한 종목들: {', '.join(volume_change_stocks)}"
+            final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
+            
         elif not success:
             error_message = state["error_message"]
             final_prompt = f"{error_message} 이 상황을 사용자에게 친절하게 설명해주세요. 사용자 질문: {user_query}"
@@ -594,6 +733,8 @@ def generate_response_node(state: AgentState) -> AgentState:
         elif intent == "get_top_volume_stocks" and success:
             market_desc = "전체 시장" if state["market"] == "ALL" else state["market"]
             final_answer = f"{state['date']} {market_desc} 거래량 상위 종목: {', '.join(state['top_stocks'])}"
+        elif intent == "get_volume_change_stocks" and success:
+            final_answer = f"{state['date']} 기준 전날 대비 거래량이 {state['threshold_percent']}% 이상 증가한 종목: {', '.join(state['volume_change_stocks'])}"
         else:
             final_answer = "죄송합니다. 요청하신 정보를 조회하는데 문제가 발생했습니다."
     
@@ -607,7 +748,7 @@ def generate_response_node(state: AgentState) -> AgentState:
 # --------------------------------------------------------------------------
 # 라우팅 함수들
 # --------------------------------------------------------------------------
-def route_after_intent(state: AgentState) -> Literal["get_stock_price", "get_volume_stocks", "generate_response"]:
+def route_after_intent(state: AgentState) -> Literal["get_stock_price", "get_volume_stocks", "get_volume_change", "generate_response"]:
     """의도 분석 후 다음 노드를 결정"""
     intent = state["intent"]
     
@@ -615,6 +756,8 @@ def route_after_intent(state: AgentState) -> Literal["get_stock_price", "get_vol
         return "get_stock_price"
     elif intent == "get_top_volume_stocks" and state["date"] != "없음":
         return "get_volume_stocks"
+    elif intent == "get_volume_change_stocks" and state["date"] != "없음" and state["threshold_percent"] is not None:
+        return "get_volume_change"
     else:
         return "generate_response"
 
@@ -635,6 +778,7 @@ def create_stock_agent() -> CompiledStateGraph:
     workflow.add_node("analyze_intent", analyze_intent_node)
     workflow.add_node("get_stock_price", get_stock_price_node)
     workflow.add_node("get_volume_stocks", get_volume_stocks_node)
+    workflow.add_node("get_volume_change", get_volume_change_node)
     workflow.add_node("generate_response", generate_response_node)
     
     # 엣지 추가
@@ -644,7 +788,8 @@ def create_stock_agent() -> CompiledStateGraph:
         route_after_intent,
         {
             "get_stock_price": "get_stock_price",
-            "get_volume_stocks": "get_volume_stocks", 
+            "get_volume_stocks": "get_volume_stocks",
+            "get_volume_change": "get_volume_change",
             "generate_response": "generate_response"
         }
     )
@@ -655,6 +800,11 @@ def create_stock_agent() -> CompiledStateGraph:
     )
     workflow.add_conditional_edges(
         "get_volume_stocks", 
+        route_after_tools,
+        {"generate_response": "generate_response"}
+    )
+    workflow.add_conditional_edges(
+        "get_volume_change",
         route_after_tools,
         {"generate_response": "generate_response"}
     )
@@ -677,8 +827,10 @@ def run_stock_agent(user_query: str) -> str:
         "ticker": "",
         "date": "",
         "market": "ALL",
+        "threshold_percent": None,
         "stock_price": None,
         "top_stocks": None,
+        "volume_change_stocks": None,
         "error_message": None,
         "final_answer": "",
         "step": "initialized",

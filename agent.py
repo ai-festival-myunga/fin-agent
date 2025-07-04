@@ -1,10 +1,3 @@
-"""
-LangGraph 기반 주식 정보 조회 에이전트 (prototype.py refactoring)
-- CLOVA X LLM 연동 (langchain_naver 사용)
-- 깔끔한 워크플로우 구조
-- 견고한 에러 처리
-"""
-
 import yfinance as yf
 import pandas as pd
 import re

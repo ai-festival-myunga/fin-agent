@@ -265,27 +265,5 @@ params = {
 
 ---
 
-## 👥 팀 정보
-
-**TEAM 명가** - 미래에셋증권 AI 페스티벌 참가팀
-
-### 🎯 **팀 목표**
-> "신뢰받는 AI Agent로 금융 정보의 정확성과 접근성을 혁신한다"
-
----
-
-## 📞 문의사항
-
-- **Discord**: [AI 페스티벌 디스코드 채널](https://discord.gg/Eks89pZXN8)
-- **공식 페이지**: [미래에셋 AI 페스티벌](https://miraeassetfesta.com)
-
----
-
-## 📄 라이선스
-
-본 프로젝트는 미래에셋증권 AI 페스티벌 출품작으로, 평가 및 교육 목적으로 개발되었습니다.
-
----
-
 **🚀 Generated with LangGraph + HyperCLOVA X**  
 *정확하고 신뢰할 수 있는 금융 정보 AI Agent*

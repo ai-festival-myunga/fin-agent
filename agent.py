@@ -383,11 +383,13 @@ def get_volume_change_stocks(date: str, threshold_percent: float, market: str = 
     """전날 대비 거래량이 특정 % 이상 증가한 종목들을 조회"""
     try:
         target_date = pd.to_datetime(date)
-        prev_date = target_date - pd.Timedelta(days=1)
         
-        # 주말 처리
+        # 주말/휴일 처리: 가장 최근 거래일로 조정
         while target_date.weekday() >= 5:
             target_date = target_date - pd.Timedelta(days=1)
+        
+        # 전날은 현재 거래일의 이전 거래일로 설정
+        prev_date = target_date - pd.Timedelta(days=1)
         while prev_date.weekday() >= 5:
             prev_date = prev_date - pd.Timedelta(days=1)
         

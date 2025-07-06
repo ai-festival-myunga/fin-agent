@@ -59,6 +59,66 @@ def get_clova_llm():
 # --------------------------------------------------------------------------
 # 도구 함수들
 # --------------------------------------------------------------------------
+def calculate_date_with_llm(user_query: str) -> str:
+    """LLM을 사용하여 사용자 질문에서 날짜를 추출하고 계산합니다."""
+    today = datetime.now()
+    today_str = today.strftime('%Y년 %m월 %d일')
+    today_weekday = today.strftime('%A')  # 영어 요일
+    today_weekday_korean = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일'][today.weekday()]
+    today_iso = today.strftime('%Y-%m-%d')
+    
+    try:
+        llm = get_clova_llm()
+        
+        date_calculation_prompt = f"""오늘: {today_str} ({today_weekday_korean}, {today_iso})
+
+사용자 질문에서 날짜 표현을 찾아서 정확한 YYYY-MM-DD 형식으로 변환해주세요.
+
+**중요한 계산 예시:**
+- 오늘이 2025년 7월 6일(일요일)일 때:
+  - "저번주 화요일" → 2025-07-01 (지난주 화요일)
+  - "저번주 목요일" → 2025-07-03 (지난주 목요일)  
+  - "이번주 월요일" → 2025-06-30 (이번주 월요일)
+  - "다음주 화요일" → 2025-07-08 (다음주 화요일)
+
+**기본 계산 예시:**
+- "10일 전" → 오늘에서 10일 빼기
+- "열흘 전" → 오늘에서 10일 빼기
+- "어제" → 어제 날짜
+- "2024년 7월 1일" → 2024-07-01
+- "오늘" → {today_iso}
+
+**주의사항:**
+- "저번주/지난주" = 이번주가 아닌 바로 전 주
+- "이번주" = 현재 속한 주 (월요일~일요일)
+- "다음주" = 이번주 다음 주
+
+사용자 질문: "{user_query}"
+
+정확히 계산해서 YYYY-MM-DD 형식으로만 답변하세요. 날짜 표현이 없으면 "없음"이라고 답변하세요.
+
+답변: """
+        
+        from langchain_core.messages import HumanMessage
+        
+        messages = [HumanMessage(content=date_calculation_prompt)]
+        response = llm.invoke(messages)
+        calculated_date = response.content.strip()
+        
+        # YYYY-MM-DD 형식 검증
+        import re
+        date_match = re.search(r'(\d{4}-\d{2}-\d{2})', calculated_date)
+        if date_match:
+            return date_match.group(1)
+        else:
+            if "없음" in calculated_date:
+                return "없음"
+            print(f"LLM 날짜 계산 실패: {calculated_date}")
+            return "없음"
+            
+    except Exception as e:
+        print(f"LLM 날짜 계산 오류: {e}")
+        return "없음"
 def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
     """지정된 티커와 날짜의 주식 종가를 가져옵니다."""
     try:
@@ -462,104 +522,14 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     return result_names, None
 
 def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional[float]]:
-    """간단한 패턴 매칭으로 의도 분석"""
+    """LLM 기반 의도 분석"""
     user_query_lower = user_query.lower()
     
-    # 날짜 패턴 추출
-    date_patterns = [
-        r'(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일',
-        r'(\d{4})-(\d{1,2})-(\d{1,2})',
-        r'(\d{4})\.(\d{1,2})\.(\d{1,2})',
-        r'(\d{4})/(\d{1,2})/(\d{1,2})'
-    ]
+    # LLM을 사용해 날짜 계산
+    date_to_check = calculate_date_with_llm(user_query)
     
-    date_to_check = "없음"
-    
-    # "오늘" 키워드 처리
-    today_keywords = ["오늘", "today", "현재", "지금"]
-    if any(keyword in user_query_lower for keyword in today_keywords):
-        today = datetime.now()
-        date_to_check = today.strftime('%Y-%m-%d')
-        print(f"'오늘' 키워드 감지: {date_to_check}")
-    else:
-        # 명시적인 날짜 패턴 추출
-        for pattern in date_patterns:
-            match = re.search(pattern, user_query)
-            if match:
-                year, month, day = match.groups()
-                date_to_check = f"{year}-{month.zfill(2)}-{day.zfill(2)}"
-                break
-    
-    # 상대적 날짜 표현 처리
-    if date_to_check == "없음":
-        # 한국어 요일 매핑
-        korean_weekdays = {
-            '월요일': 0, '월': 0,
-            '화요일': 1, '화': 1,
-            '수요일': 2, '수': 2,
-            '목요일': 3, '목': 3,
-            '금요일': 4, '금': 4,
-            '토요일': 5, '토': 5,
-            '일요일': 6, '일': 6
-        }
-        
-        # 주간 표현 처리 (저번주, 지난주, 이번주 등)
-        week_patterns = [
-            (r'저번주\s*(\w+요일?)', -1),
-            (r'지난주\s*(\w+요일?)', -1),
-            (r'작주\s*(\w+요일?)', -1),
-            (r'이번주\s*(\w+요일?)', 0),
-            (r'다음주\s*(\w+요일?)', 1),
-            (r'내주\s*(\w+요일?)', 1)
-        ]
-        
-        for pattern, week_offset in week_patterns:
-            match = re.search(pattern, user_query_lower)
-            if match:
-                weekday_str = match.group(1)
-                if weekday_str in korean_weekdays:
-                    target_weekday = korean_weekdays[weekday_str]
-                    today = datetime.now()
-                    today_weekday = today.weekday()
-                    
-                    # 이번주 기준 해당 요일까지의 일수 계산
-                    days_to_target = target_weekday - today_weekday
-                    
-                    # 주차 오프셋 적용
-                    total_days_offset = days_to_target + (week_offset * 7)
-                    
-                    target_date = today + timedelta(days=total_days_offset)
-                    date_to_check = target_date.strftime('%Y-%m-%d')
-                    print(f"주간 표현 감지: {pattern} -> {date_to_check}")
-                    break
-        
-        # 기본 상대적 날짜 표현 처리
-        if date_to_check == "없음":
-            relative_patterns = [
-                (r'어제', -1),
-                (r'그제', -2),
-                (r'이틀전', -2),
-                (r'사흘전', -3),
-                (r'일주일전', -7),
-                (r'(\d+)일전', lambda m: -int(m.group(1))),
-                (r'최근', -1)  # 최근은 어제로 해석
-            ]
-            
-            for pattern, days_offset in relative_patterns:
-                if callable(days_offset):
-                    match = re.search(pattern, user_query_lower)
-                    if match:
-                        offset = days_offset(match)
-                        target_date = datetime.now() + timedelta(days=offset)
-                        date_to_check = target_date.strftime('%Y-%m-%d')
-                        print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
-                        break
-                else:
-                    if re.search(pattern, user_query_lower):
-                        target_date = datetime.now() + timedelta(days=days_offset)
-                        date_to_check = target_date.strftime('%Y-%m-%d')
-                        print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
-                        break
+    if date_to_check != "없음":
+        print(f"LLM 날짜 계산 결과: {date_to_check}")
     
     # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상) - 다양한 패턴 지원
     volume_change_patterns = [

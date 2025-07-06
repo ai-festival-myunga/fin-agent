@@ -24,10 +24,12 @@ class AgentState(TypedDict):
     ticker: str
     date: str
     market: str  # "ALL", "KOSPI", "KOSDAQ"
+    threshold_percent: Optional[float]  # TASK 2용 거래량 증가율 기준
     
     # 데이터 조회 결과
     stock_price: Optional[float]
     top_stocks: Optional[List[str]]
+    volume_change_stocks: Optional[List[str]]  # TASK 2용 거래량 변화 종목들
     error_message: Optional[str]
     
     # 최종 응답
@@ -57,19 +59,137 @@ def get_clova_llm():
 # --------------------------------------------------------------------------
 # 도구 함수들
 # --------------------------------------------------------------------------
+def calculate_date_with_llm(user_query: str) -> str:
+    """LLM을 사용하여 사용자 질문에서 날짜를 추출하고 계산합니다."""
+    today = datetime.now()
+    today_str = today.strftime('%Y년 %m월 %d일')
+    today_weekday = today.strftime('%A')  # 영어 요일
+    today_weekday_korean = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일'][today.weekday()]
+    today_iso = today.strftime('%Y-%m-%d')
+    
+    try:
+        llm = get_clova_llm()
+        
+        date_calculation_prompt = f"""오늘: {today_str} ({today_weekday_korean}, {today_iso})
+
+**핵심 목표: 사용자 질문에서 날짜 표현을 찾아서 반드시 YYYY-MM-DD 형식으로 변환해주세요.**
+
+**연도 표현 변환 규칙 (현재 연도: 2025):**
+- "작년", "지난해" → 2024년
+- "재작년", "제작년", "전전년" → 2023년  
+- "올해", "금년", "이번년" → 2025년
+- "내년", "다음해" → 2026년
+
+**상대적 날짜 계산:**
+- N일 전 = 오늘 날짜에서 N일을 빼기
+- 저번주 X요일 = 지난주(이번주 -7일)의 해당 요일
+
+**구체적인 계산 예시 (오늘 기준: {today_iso}):**
+- "1일 전" → {(datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')}
+- "8일 전" → {(datetime.now() - timedelta(days=8)).strftime('%Y-%m-%d')}
+- "어제" → {(datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')}
+- "오늘" → {today_iso}
+
+**주간 계산 예시:**
+- "저번주 금요일" → 2025-07-04 - 7일 = 2025-06-27
+- "저번주 화요일" → 2025-07-01 - 7일 = 2025-06-24
+
+사용자 질문: "{user_query}"
+
+**중요한 지시사항:**
+1. 날짜 표현이 있으면 반드시 "최종결과: YYYY-MM-DD" 형식으로 답변
+2. 날짜 표현이 없으면 "최종결과: 없음"으로 답변
+3. 절대로 다른 형식으로 답변하지 마세요
+
+**응답 예시:**
+- "제작년 9월 11일" → "제작년은 2023년을 의미합니다. 최종결과: 2023-09-11"
+- "작년 12월 25일" → "작년은 2024년을 의미합니다. 최종결과: 2024-12-25"
+- "8일 전" → "8일 전 = 2025-07-06 - 8일 = 최종결과: 2025-06-28"
+- "저번주 금요일" → "저번주 금요일 = 2025-07-04 - 7일 = 최종결과: 2025-06-27"
+
+답변: """
+        
+        from langchain_core.messages import HumanMessage
+        
+        print(f"📅 LLM에게 날짜 계산 요청 중...")
+        print(f"📅 입력 질문: '{user_query}'")
+        print(f"📅 오늘 날짜 컨텍스트: {today_iso} ({today_weekday_korean})")
+        
+        messages = [HumanMessage(content=date_calculation_prompt)]
+        response = llm.invoke(messages)
+        calculated_date = response.content.strip()
+        
+        print(f"📅 LLM 원본 응답: '{calculated_date}'")
+        
+        # 최종 결과 날짜 추출 시도
+        import re
+        
+        # 1순위: "최종결과", "결과", "답변" 뒤의 날짜 찾기
+        final_patterns = [
+            r'최종결과\s*:?\s*(\d{4}-\d{2}-\d{2})',
+            r'결과\s*:?\s*(\d{4}-\d{2}-\d{2})',
+            r'답변\s*:?\s*(\d{4}-\d{2}-\d{2})',
+            r'따라서.*?(\d{4}-\d{2}-\d{2})',
+            r'그러므로.*?(\d{4}-\d{2}-\d{2})'
+        ]
+        
+        extracted_date = None
+        for pattern in final_patterns:
+            match = re.search(pattern, calculated_date, re.IGNORECASE)
+            if match:
+                extracted_date = match.group(1)
+                print(f"📅 최종 결과 패턴으로 추출된 날짜: {extracted_date}")
+                break
+        
+        # 2순위: 모든 날짜 중 마지막 날짜 사용
+        if not extracted_date:
+            all_dates = re.findall(r'(\d{4}-\d{2}-\d{2})', calculated_date)
+            if all_dates:
+                extracted_date = all_dates[-1]  # 마지막 날짜 사용
+                print(f"📅 마지막 날짜로 추출: {extracted_date}")
+        
+        if extracted_date:
+            print(f"📅 최종 추출된 날짜: {extracted_date}")
+            
+            # 날짜 검증
+            try:
+                parsed_date = datetime.strptime(extracted_date, '%Y-%m-%d')
+                print(f"📅 날짜 검증 성공: {extracted_date}")
+                return extracted_date
+            except ValueError:
+                print(f"📅 날짜 형식 오류: {extracted_date}")
+                return "없음"
+        else:
+            if "없음" in calculated_date:
+                print(f"📅 날짜 표현 없음 감지")
+                return "없음"
+            print(f"📅 날짜 추출 실패: {calculated_date}")
+            return "없음"
+            
+    except Exception as e:
+        print(f"LLM 날짜 계산 오류: {e}")
+        return "없음"
 def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
     """지정된 티커와 날짜의 주식 종가를 가져옵니다."""
     try:
+        target_date = pd.to_datetime(date)
+        today = pd.Timestamp.now()
+        
+        # 미래 날짜인 경우 가장 최근 거래일 사용
+        if target_date > today:
+            print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
+            target_date = today
+        
         # 먼저 pykrx로 한국 주식 데이터 조회 시도
         if ticker.endswith('.KS') or ticker.endswith('.KQ'):
             try:
                 # 티커에서 숫자 부분만 추출
                 ticker_num = ticker.split('.')[0]
-                target_date = pd.to_datetime(date)
                 
                 # 주말이나 휴일인 경우 가장 최근 거래일로 조정
                 attempts = 0
                 max_attempts = 10
+                original_date = target_date
                 
                 while attempts < max_attempts:
                     date_str = target_date.strftime('%Y%m%d')
@@ -106,10 +226,22 @@ def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
         
         # yfinance로 조회
         stock_yf = yf.Ticker(ticker)
-        hist = stock_yf.history(start=date, end=(pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
+        
+        # 미래 날짜인 경우 현재까지의 데이터만 조회
+        if pd.to_datetime(date) > today:
+            hist = stock_yf.history(period="5d")
+        else:
+            hist = stock_yf.history(start=date, end=(pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
         
         if not hist.empty:
-            return hist['Close'].iloc[0]
+            if pd.to_datetime(date) > today:
+                # 미래 날짜인 경우 가장 최근 데이터 사용
+                latest_price = hist['Close'].iloc[-1]
+                latest_date = hist.index[-1].strftime('%Y-%m-%d')
+                print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일인 {latest_date}의 데이터를 사용합니다.")
+                return latest_price
+            else:
+                return hist['Close'].iloc[0]
         else:
             # 해당 날짜가 비거래일인 경우 가장 가까운 거래일 데이터 조회
             hist_before = stock_yf.history(end=date, period="5d")
@@ -247,6 +379,114 @@ def get_top_volume_stocks_pykrx(date: str, top_n: int = 10, market: str = "ALL")
         print(f"pykrx 조회 중 오류 발생: {e}")
         return get_fallback_volume_stocks(date, top_n)
 
+def get_volume_change_stocks(date: str, threshold_percent: float, market: str = "ALL") -> Tuple[Optional[List[str]], Optional[str]]:
+    """전날 대비 거래량이 특정 % 이상 증가한 종목들을 조회"""
+    try:
+        target_date = pd.to_datetime(date)
+        
+        # 주말/휴일 처리: 가장 최근 거래일로 조정
+        while target_date.weekday() >= 5:
+            target_date = target_date - pd.Timedelta(days=1)
+        
+        # 전날은 현재 거래일의 이전 거래일로 설정
+        prev_date = target_date - pd.Timedelta(days=1)
+        while prev_date.weekday() >= 5:
+            prev_date = prev_date - pd.Timedelta(days=1)
+        
+        date_str = target_date.strftime('%Y%m%d')
+        prev_date_str = prev_date.strftime('%Y%m%d')
+        
+        market_desc = "전체 시장" if market == "ALL" else market
+        print(f"거래량 변화 분석: {prev_date_str} -> {date_str} ({market_desc}, 기준: {threshold_percent}% 이상)")
+        
+        # 현재 날짜와 전날 데이터 조회
+        current_data = pd.DataFrame()
+        prev_data = pd.DataFrame()
+        
+        if market == "ALL":
+            current_kospi = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+            current_kosdaq = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+            prev_kospi = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSPI")
+            prev_kosdaq = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSDAQ")
+            current_data = pd.concat([current_kospi, current_kosdaq])
+            prev_data = pd.concat([prev_kospi, prev_kosdaq])
+        elif market == "KOSPI":
+            current_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+            prev_data = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSPI")
+        elif market == "KOSDAQ":
+            current_data = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+            prev_data = stock.get_market_ohlcv_by_ticker(prev_date_str, market="KOSDAQ")
+        
+        if current_data.empty or prev_data.empty:
+            return None, f"데이터 조회 실패: {date} 또는 전날 데이터를 찾을 수 없습니다."
+        
+        # 거래량 변화 계산
+        volume_change_stocks = []
+        
+        for ticker in current_data.index:
+            if ticker in prev_data.index:
+                current_volume = current_data.loc[ticker, '거래량']
+                prev_volume = prev_data.loc[ticker, '거래량']
+                
+                if prev_volume > 0:
+                    change_percent = ((current_volume - prev_volume) / prev_volume) * 100
+                    
+                    if change_percent >= threshold_percent:
+                        try:
+                            company_name = stock.get_market_ticker_name(ticker)
+                            
+                            # 거래량 정보 포맷팅
+                            if current_volume >= 100000000:
+                                volume_str = f"{current_volume/100000000:.1f}억주"
+                            elif current_volume >= 10000:
+                                volume_str = f"{current_volume/10000:.1f}만주"
+                            else:
+                                volume_str = f"{current_volume:,}주"
+                            
+                            volume_change_stocks.append({
+                                'name': company_name,
+                                'ticker': ticker,
+                                'change_percent': change_percent,
+                                'current_volume': current_volume,
+                                'prev_volume': prev_volume,
+                                'volume_str': volume_str
+                            })
+                        except:
+                            volume_change_stocks.append({
+                                'name': ticker,
+                                'ticker': ticker,
+                                'change_percent': change_percent,
+                                'current_volume': current_volume,
+                                'prev_volume': prev_volume,
+                                'volume_str': f"{current_volume:,}주"
+                            })
+        
+        if not volume_change_stocks:
+            return None, f"전날 대비 거래량이 {threshold_percent}% 이상 증가한 종목이 없습니다."
+        
+        # 변화율 기준으로 정렬
+        volume_change_stocks.sort(key=lambda x: x['change_percent'], reverse=True)
+        
+        # 결과 개수 제한 (최대 20개)
+        max_results = 20
+        limited_stocks = volume_change_stocks[:max_results]
+        
+        # 결과 포맷팅
+        result_list = []
+        for stock_info in limited_stocks:
+            result_list.append(
+                f"{stock_info['name']} (거래량: {stock_info['volume_str']}, "
+                f"전일대비: +{stock_info['change_percent']:.1f}%)"
+            )
+        
+        total_count = len(volume_change_stocks)
+        print(f"조건을 만족하는 종목 {total_count}개 발견 (상위 {min(max_results, total_count)}개 표시)")
+        return result_list, None
+        
+    except Exception as e:
+        print(f"거래량 변화 분석 중 오류 발생: {e}")
+        return None, f"거래량 변화 분석 중 오류가 발생했습니다: {str(e)}"
+
 def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str]], Optional[str]]:
     """pykrx가 실패했을 때 사용하는 대체 방법"""
     print("대체 방법으로 주요 종목들을 조회합니다...")
@@ -333,67 +573,56 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     
     return result_names, None
 
-def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
-    """간단한 패턴 매칭으로 의도 분석"""
+def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional[float]]:
+    """LLM 기반 의도 분석"""
     user_query_lower = user_query.lower()
     
-    # 날짜 패턴 추출
-    date_patterns = [
-        r'(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일',
-        r'(\d{4})-(\d{1,2})-(\d{1,2})',
-        r'(\d{4})\.(\d{1,2})\.(\d{1,2})',
-        r'(\d{4})/(\d{1,2})/(\d{1,2})'
+    # LLM을 사용해 날짜 계산
+    date_to_check = calculate_date_with_llm(user_query)
+    
+    if date_to_check != "없음":
+        print(f"LLM 날짜 계산 결과: {date_to_check}")
+    
+    # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상) - 다양한 패턴 지원
+    volume_change_patterns = [
+        r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'거래량.*오늘.*기준.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*오늘.*기준.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'거래량.*오늘.*기준.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'거래량.*오늘.*기준.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*오늘.*기준.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'거래량.*오늘.*기준.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*상승.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*증가.*종목',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*오른',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*상승',
+        r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*증가'
     ]
     
-    date_to_check = "없음"
+    for pattern in volume_change_patterns:
+        volume_change_match = re.search(pattern, user_query_lower)
+        if volume_change_match:
+            threshold = float(volume_change_match.group(1))
+            if date_to_check == "없음":
+                date_to_check = datetime.now().strftime('%Y-%m-%d')
+            return "get_volume_change_stocks", "없음", "없음", date_to_check, threshold
     
-    # "오늘" 키워드 처리
-    today_keywords = ["오늘", "today", "현재", "지금"]
-    if any(keyword in user_query_lower for keyword in today_keywords):
-        today = datetime.now()
-        date_to_check = today.strftime('%Y-%m-%d')
-        print(f"'오늘' 키워드 감지: {date_to_check}")
-    else:
-        # 명시적인 날짜 패턴 추출
-        for pattern in date_patterns:
-            match = re.search(pattern, user_query)
-            if match:
-                year, month, day = match.groups()
-                date_to_check = f"{year}-{month.zfill(2)}-{day.zfill(2)}"
-                break
-    
-    # 상대적 날짜 표현 처리
-    if date_to_check == "없음":
-        relative_patterns = [
-            (r'어제', -1),
-            (r'그제', -2),
-            (r'이틀전', -2),
-            (r'사흘전', -3),
-            (r'일주일전', -7),
-            (r'(\d+)일전', lambda m: -int(m.group(1))),
-            (r'최근', -1)  # 최근은 어제로 해석
-        ]
-        
-        for pattern, days_offset in relative_patterns:
-            if callable(days_offset):
-                match = re.search(pattern, user_query_lower)
-                if match:
-                    offset = days_offset(match)
-                    target_date = datetime.now() + timedelta(days=offset)
-                    date_to_check = target_date.strftime('%Y-%m-%d')
-                    print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
-                    break
-            else:
-                if re.search(pattern, user_query_lower):
-                    target_date = datetime.now() + timedelta(days=days_offset)
-                    date_to_check = target_date.strftime('%Y-%m-%d')
-                    print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
-                    break
-    
-    # 거래량 상위 종목 질문인지 확인
+    # 거래량 상위 종목 질문인지 확인 (거래량 변화 패턴이 아닌 경우에만)
     volume_keywords = ["거래량", "상위", "탑", "top", "많이", "인기"]
-    if any(keyword in user_query_lower for keyword in volume_keywords) and date_to_check != "없음":
-        return "get_top_volume_stocks", "없음", "없음", date_to_check
+    exclude_keywords = ["%", "이상", "오른", "상승", "증가", "전일", "전날"]  # 거래량 변화 키워드
+    
+    # 거래량 변화가 아닌 단순 거래량 상위 종목 질문인지 확인
+    has_volume_keywords = any(keyword in user_query_lower for keyword in volume_keywords)
+    has_exclude_keywords = any(keyword in user_query_lower for keyword in exclude_keywords)
+    
+    if has_volume_keywords and not has_exclude_keywords and date_to_check != "없음":
+        return "get_top_volume_stocks", "없음", "없음", date_to_check, None
     
     # 회사명과 티커 매핑 (주요 종목들)
     company_ticker_map = {
@@ -412,9 +641,9 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str]:
         if company_name in user_query_lower:
             price_keywords = ["주가", "종가", "가격", "얼마"]
             if any(keyword in user_query_lower for keyword in price_keywords) and date_to_check != "없음":
-                return "get_stock_price", company_name, ticker, date_to_check
+                return "get_stock_price", company_name, ticker, date_to_check, None
     
-    return "general_question", "없음", "없음", date_to_check
+    return "general_question", "없음", "없음", date_to_check, None
 
 # --------------------------------------------------------------------------
 # LangGraph 노드들
@@ -426,7 +655,7 @@ def analyze_intent_node(state: AgentState) -> AgentState:
     user_query = state["user_query"]
     
     # 먼저 간단한 패턴 매칭으로 의도 분석 시도
-    intent, company_name, ticker, date_to_check = analyze_intent_simple(user_query)
+    intent, company_name, ticker, date_to_check, threshold_percent = analyze_intent_simple(user_query)
     
     # 패턴 매칭이 실패하면 LLM 사용
     if intent == "general_question" and any(keyword in user_query.lower() for keyword in ["거래량", "주가", "종가"]):
@@ -486,6 +715,7 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         "ticker": ticker,
         "date": date_to_check,
         "market": market,
+        "threshold_percent": threshold_percent,
         "step": "intent_analyzed"
     })
     
@@ -544,6 +774,33 @@ def get_volume_stocks_node(state: AgentState) -> AgentState:
     
     return state
 
+def get_volume_change_node(state: AgentState) -> AgentState:
+    """거래량 변화 종목을 조회하는 노드 (TASK 2)"""
+    print("📊 2단계: 거래량 변화 종목 조회 중...")
+    
+    date = state["date"]
+    threshold_percent = state["threshold_percent"]
+    market = state["market"]
+    
+    print(f"도구 사용: get_volume_change_stocks(date='{date}', threshold_percent={threshold_percent}, market='{market}')")
+    
+    volume_change_stocks, error_message = get_volume_change_stocks(date, threshold_percent, market)
+    
+    if volume_change_stocks:
+        state.update({
+            "volume_change_stocks": volume_change_stocks,
+            "success": True,
+            "step": "volume_change_retrieved"
+        })
+    else:
+        state.update({
+            "error_message": error_message,
+            "success": False,
+            "step": "volume_change_failed"
+        })
+    
+    return state
+
 def generate_response_node(state: AgentState) -> AgentState:
     """최종 응답을 생성하는 노드"""
     print("✨ 3단계: 최종 답변 생성 중...")
@@ -552,24 +809,48 @@ def generate_response_node(state: AgentState) -> AgentState:
     intent = state["intent"]
     success = state["success"]
     
+    # 주가 조회의 경우 LLM 사용하지 않고 직접 정확한 응답 생성
+    if intent == "get_stock_price" and success:
+        company_name = state["company_name"]
+        date = state["date"]
+        price = state["stock_price"]
+        
+        # 날짜를 더 친숙한 형태로 변환
+        from datetime import datetime
+        date_obj = datetime.strptime(date, '%Y-%m-%d')
+        formatted_date = date_obj.strftime('%Y년 %m월 %d일')
+        
+        final_answer = f"네. {formatted_date} {company_name}의 종가는 {price:,.0f}원이었습니다.\n\n더 궁금하신 점이 있으시면 언제든지 말씀해 주세요!"
+        
+        state.update({
+            "final_answer": final_answer,
+            "step": "response_generated"
+        })
+        return state
+    
+    # 그 외의 경우에만 LLM 사용
     try:
         llm = get_clova_llm()
         
-        if intent == "get_stock_price" and success:
-            company_name = state["company_name"]
-            date = state["date"]
-            price = state["stock_price"]
-            
-            fact = f"{company_name}의 {date} 기준 종가는 {price:,.0f}원입니다."
-            final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
-            
-        elif intent == "get_top_volume_stocks" and success:
+        if intent == "get_top_volume_stocks" and success:
             date = state["date"]
             market = state["market"]
             top_stocks = state["top_stocks"]
             
             market_desc = "전체 시장" if market == "ALL" else market
             fact = f"{date} 기준 {market_desc} 거래량 상위 10개 종목은 다음과 같습니다: {', '.join(top_stocks)}"
+            final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
+            
+        elif intent == "get_volume_change_stocks" and success:
+            date = state["date"]
+            threshold_percent = state["threshold_percent"]
+            market = state["market"]
+            volume_change_stocks = state["volume_change_stocks"]
+            
+            market_desc = "전체 시장" if market == "ALL" else market
+            total_count = len(volume_change_stocks)
+            
+            fact = f"{date} 기준 {market_desc}에서 전날 대비 거래량이 {threshold_percent}% 이상 증가한 종목들 (상위 {total_count}개 표시): {', '.join(volume_change_stocks)}"
             final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
             
         elif not success:
@@ -590,10 +871,18 @@ def generate_response_node(state: AgentState) -> AgentState:
         print(f"LLM 응답 생성 실패: {e}")
         # 기본 응답 생성
         if intent == "get_stock_price" and success:
-            final_answer = f"{state['company_name']}의 {state['date']} 종가는 {state['stock_price']:,.0f}원입니다."
+            # 날짜를 더 친숙한 형태로 변환
+            from datetime import datetime
+            date_obj = datetime.strptime(state['date'], '%Y-%m-%d')
+            formatted_date = date_obj.strftime('%Y년 %m월 %d일')
+            final_answer = f"네. {formatted_date} {state['company_name']}의 종가는 {state['stock_price']:,.0f}원이었습니다.\n\n더 궁금하신 점이 있으시면 언제든지 말씀해 주세요!"
         elif intent == "get_top_volume_stocks" and success:
             market_desc = "전체 시장" if state["market"] == "ALL" else state["market"]
             final_answer = f"{state['date']} {market_desc} 거래량 상위 종목: {', '.join(state['top_stocks'])}"
+        elif intent == "get_volume_change_stocks" and success:
+            market_desc = "전체 시장" if state["market"] == "ALL" else state["market"]
+            total_count = len(state['volume_change_stocks'])
+            final_answer = f"{state['date']} 기준 {market_desc}에서 전날 대비 거래량이 {state['threshold_percent']}% 이상 증가한 종목 (상위 {total_count}개): {', '.join(state['volume_change_stocks'])}"
         else:
             final_answer = "죄송합니다. 요청하신 정보를 조회하는데 문제가 발생했습니다."
     
@@ -607,7 +896,7 @@ def generate_response_node(state: AgentState) -> AgentState:
 # --------------------------------------------------------------------------
 # 라우팅 함수들
 # --------------------------------------------------------------------------
-def route_after_intent(state: AgentState) -> Literal["get_stock_price", "get_volume_stocks", "generate_response"]:
+def route_after_intent(state: AgentState) -> Literal["get_stock_price", "get_volume_stocks", "get_volume_change", "generate_response"]:
     """의도 분석 후 다음 노드를 결정"""
     intent = state["intent"]
     
@@ -615,6 +904,8 @@ def route_after_intent(state: AgentState) -> Literal["get_stock_price", "get_vol
         return "get_stock_price"
     elif intent == "get_top_volume_stocks" and state["date"] != "없음":
         return "get_volume_stocks"
+    elif intent == "get_volume_change_stocks" and state["date"] != "없음" and state["threshold_percent"] is not None:
+        return "get_volume_change"
     else:
         return "generate_response"
 
@@ -635,6 +926,7 @@ def create_stock_agent() -> CompiledStateGraph:
     workflow.add_node("analyze_intent", analyze_intent_node)
     workflow.add_node("get_stock_price", get_stock_price_node)
     workflow.add_node("get_volume_stocks", get_volume_stocks_node)
+    workflow.add_node("get_volume_change", get_volume_change_node)
     workflow.add_node("generate_response", generate_response_node)
     
     # 엣지 추가
@@ -644,7 +936,8 @@ def create_stock_agent() -> CompiledStateGraph:
         route_after_intent,
         {
             "get_stock_price": "get_stock_price",
-            "get_volume_stocks": "get_volume_stocks", 
+            "get_volume_stocks": "get_volume_stocks",
+            "get_volume_change": "get_volume_change",
             "generate_response": "generate_response"
         }
     )
@@ -655,6 +948,11 @@ def create_stock_agent() -> CompiledStateGraph:
     )
     workflow.add_conditional_edges(
         "get_volume_stocks", 
+        route_after_tools,
+        {"generate_response": "generate_response"}
+    )
+    workflow.add_conditional_edges(
+        "get_volume_change",
         route_after_tools,
         {"generate_response": "generate_response"}
     )
@@ -677,8 +975,10 @@ def run_stock_agent(user_query: str) -> str:
         "ticker": "",
         "date": "",
         "market": "ALL",
+        "threshold_percent": None,
         "stock_price": None,
         "top_stocks": None,
+        "volume_change_stocks": None,
         "error_message": None,
         "final_answer": "",
         "step": "initialized",

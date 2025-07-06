@@ -62,16 +62,24 @@ def get_clova_llm():
 def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
     """지정된 티커와 날짜의 주식 종가를 가져옵니다."""
     try:
+        target_date = pd.to_datetime(date)
+        today = pd.Timestamp.now()
+        
+        # 미래 날짜인 경우 가장 최근 거래일 사용
+        if target_date > today:
+            print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
+            target_date = today
+        
         # 먼저 pykrx로 한국 주식 데이터 조회 시도
         if ticker.endswith('.KS') or ticker.endswith('.KQ'):
             try:
                 # 티커에서 숫자 부분만 추출
                 ticker_num = ticker.split('.')[0]
-                target_date = pd.to_datetime(date)
                 
                 # 주말이나 휴일인 경우 가장 최근 거래일로 조정
                 attempts = 0
                 max_attempts = 10
+                original_date = target_date
                 
                 while attempts < max_attempts:
                     date_str = target_date.strftime('%Y%m%d')
@@ -108,10 +116,22 @@ def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
         
         # yfinance로 조회
         stock_yf = yf.Ticker(ticker)
-        hist = stock_yf.history(start=date, end=(pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
+        
+        # 미래 날짜인 경우 현재까지의 데이터만 조회
+        if pd.to_datetime(date) > today:
+            hist = stock_yf.history(period="5d")
+        else:
+            hist = stock_yf.history(start=date, end=(pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
         
         if not hist.empty:
-            return hist['Close'].iloc[0]
+            if pd.to_datetime(date) > today:
+                # 미래 날짜인 경우 가장 최근 데이터 사용
+                latest_price = hist['Close'].iloc[-1]
+                latest_date = hist.index[-1].strftime('%Y-%m-%d')
+                print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일인 {latest_date}의 데이터를 사용합니다.")
+                return latest_price
+            else:
+                return hist['Close'].iloc[0]
         else:
             # 해당 날짜가 비거래일인 경우 가장 가까운 거래일 데이터 조회
             hist_before = stock_yf.history(end=date, period="5d")
@@ -472,31 +492,74 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional
     
     # 상대적 날짜 표현 처리
     if date_to_check == "없음":
-        relative_patterns = [
-            (r'어제', -1),
-            (r'그제', -2),
-            (r'이틀전', -2),
-            (r'사흘전', -3),
-            (r'일주일전', -7),
-            (r'(\d+)일전', lambda m: -int(m.group(1))),
-            (r'최근', -1)  # 최근은 어제로 해석
+        # 한국어 요일 매핑
+        korean_weekdays = {
+            '월요일': 0, '월': 0,
+            '화요일': 1, '화': 1,
+            '수요일': 2, '수': 2,
+            '목요일': 3, '목': 3,
+            '금요일': 4, '금': 4,
+            '토요일': 5, '토': 5,
+            '일요일': 6, '일': 6
+        }
+        
+        # 주간 표현 처리 (저번주, 지난주, 이번주 등)
+        week_patterns = [
+            (r'저번주\s*(\w+요일?)', -1),
+            (r'지난주\s*(\w+요일?)', -1),
+            (r'작주\s*(\w+요일?)', -1),
+            (r'이번주\s*(\w+요일?)', 0),
+            (r'다음주\s*(\w+요일?)', 1),
+            (r'내주\s*(\w+요일?)', 1)
         ]
         
-        for pattern, days_offset in relative_patterns:
-            if callable(days_offset):
-                match = re.search(pattern, user_query_lower)
-                if match:
-                    offset = days_offset(match)
-                    target_date = datetime.now() + timedelta(days=offset)
+        for pattern, week_offset in week_patterns:
+            match = re.search(pattern, user_query_lower)
+            if match:
+                weekday_str = match.group(1)
+                if weekday_str in korean_weekdays:
+                    target_weekday = korean_weekdays[weekday_str]
+                    today = datetime.now()
+                    today_weekday = today.weekday()
+                    
+                    # 이번주 기준 해당 요일까지의 일수 계산
+                    days_to_target = target_weekday - today_weekday
+                    
+                    # 주차 오프셋 적용
+                    total_days_offset = days_to_target + (week_offset * 7)
+                    
+                    target_date = today + timedelta(days=total_days_offset)
                     date_to_check = target_date.strftime('%Y-%m-%d')
-                    print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
+                    print(f"주간 표현 감지: {pattern} -> {date_to_check}")
                     break
-            else:
-                if re.search(pattern, user_query_lower):
-                    target_date = datetime.now() + timedelta(days=days_offset)
-                    date_to_check = target_date.strftime('%Y-%m-%d')
-                    print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
-                    break
+        
+        # 기본 상대적 날짜 표현 처리
+        if date_to_check == "없음":
+            relative_patterns = [
+                (r'어제', -1),
+                (r'그제', -2),
+                (r'이틀전', -2),
+                (r'사흘전', -3),
+                (r'일주일전', -7),
+                (r'(\d+)일전', lambda m: -int(m.group(1))),
+                (r'최근', -1)  # 최근은 어제로 해석
+            ]
+            
+            for pattern, days_offset in relative_patterns:
+                if callable(days_offset):
+                    match = re.search(pattern, user_query_lower)
+                    if match:
+                        offset = days_offset(match)
+                        target_date = datetime.now() + timedelta(days=offset)
+                        date_to_check = target_date.strftime('%Y-%m-%d')
+                        print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
+                        break
+                else:
+                    if re.search(pattern, user_query_lower):
+                        target_date = datetime.now() + timedelta(days=days_offset)
+                        date_to_check = target_date.strftime('%Y-%m-%d')
+                        print(f"상대적 날짜 표현 감지: {pattern} -> {date_to_check}")
+                        break
     
     # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상) - 다양한 패턴 지원
     volume_change_patterns = [
@@ -724,18 +787,30 @@ def generate_response_node(state: AgentState) -> AgentState:
     intent = state["intent"]
     success = state["success"]
     
+    # 주가 조회의 경우 LLM 사용하지 않고 직접 정확한 응답 생성
+    if intent == "get_stock_price" and success:
+        company_name = state["company_name"]
+        date = state["date"]
+        price = state["stock_price"]
+        
+        # 날짜를 더 친숙한 형태로 변환
+        from datetime import datetime
+        date_obj = datetime.strptime(date, '%Y-%m-%d')
+        formatted_date = date_obj.strftime('%Y년 %m월 %d일')
+        
+        final_answer = f"네. {formatted_date} {company_name}의 종가는 {price:,.0f}원이었습니다.\n\n더 궁금하신 점이 있으시면 언제든지 말씀해 주세요!"
+        
+        state.update({
+            "final_answer": final_answer,
+            "step": "response_generated"
+        })
+        return state
+    
+    # 그 외의 경우에만 LLM 사용
     try:
         llm = get_clova_llm()
         
-        if intent == "get_stock_price" and success:
-            company_name = state["company_name"]
-            date = state["date"]
-            price = state["stock_price"]
-            
-            fact = f"{company_name}의 {date} 기준 종가는 {price:,.0f}원입니다."
-            final_prompt = f"다음 정보를 바탕으로 사용자의 질문에 대해 친절하고 상세하게 답변해 주세요.\n\n[정보]: {fact}\n\n[사용자 질문]: {user_query}"
-            
-        elif intent == "get_top_volume_stocks" and success:
+        if intent == "get_top_volume_stocks" and success:
             date = state["date"]
             market = state["market"]
             top_stocks = state["top_stocks"]
@@ -774,7 +849,11 @@ def generate_response_node(state: AgentState) -> AgentState:
         print(f"LLM 응답 생성 실패: {e}")
         # 기본 응답 생성
         if intent == "get_stock_price" and success:
-            final_answer = f"{state['company_name']}의 {state['date']} 종가는 {state['stock_price']:,.0f}원입니다."
+            # 날짜를 더 친숙한 형태로 변환
+            from datetime import datetime
+            date_obj = datetime.strptime(state['date'], '%Y-%m-%d')
+            formatted_date = date_obj.strftime('%Y년 %m월 %d일')
+            final_answer = f"네. {formatted_date} {state['company_name']}의 종가는 {state['stock_price']:,.0f}원이었습니다.\n\n더 궁금하신 점이 있으시면 언제든지 말씀해 주세요!"
         elif intent == "get_top_volume_stocks" and success:
             market_desc = "전체 시장" if state["market"] == "ALL" else state["market"]
             final_answer = f"{state['date']} {market_desc} 거래량 상위 종목: {', '.join(state['top_stocks'])}"

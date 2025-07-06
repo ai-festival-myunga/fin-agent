@@ -74,46 +74,105 @@ def calculate_date_with_llm(user_query: str) -> str:
 
 사용자 질문에서 날짜 표현을 찾아서 정확한 YYYY-MM-DD 형식으로 변환해주세요.
 
-**중요한 계산 예시:**
-- 오늘이 2025년 7월 6일(일요일)일 때:
-  - "저번주 화요일" → 2025-07-01 (지난주 화요일)
-  - "저번주 목요일" → 2025-07-03 (지난주 목요일)  
-  - "이번주 월요일" → 2025-06-30 (이번주 월요일)
-  - "다음주 화요일" → 2025-07-08 (다음주 화요일)
+**정확한 계산 공식:**
+- N일 전 = 오늘 날짜에서 N일을 빼기
+- 저번주 X요일 = 지난주(이번주 -7일)의 해당 요일
 
-**기본 계산 예시:**
-- "10일 전" → 오늘에서 10일 빼기
-- "열흘 전" → 오늘에서 10일 빼기
-- "어제" → 어제 날짜
-- "2024년 7월 1일" → 2024-07-01
+**구체적인 계산 예시 (오늘 기준: {today_iso}):**
+- "1일 전" → {(datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')}
+- "2일 전" → {(datetime.now() - timedelta(days=2)).strftime('%Y-%m-%d')}
+- "3일 전" → {(datetime.now() - timedelta(days=3)).strftime('%Y-%m-%d')}
+- "5일 전" → {(datetime.now() - timedelta(days=5)).strftime('%Y-%m-%d')}
+- "8일 전" → {(datetime.now() - timedelta(days=8)).strftime('%Y-%m-%d')}
+- "10일 전" → {(datetime.now() - timedelta(days=10)).strftime('%Y-%m-%d')}
+- "열흘 전" → {(datetime.now() - timedelta(days=10)).strftime('%Y-%m-%d')}
+- "어제" → {(datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')}
 - "오늘" → {today_iso}
 
-**주의사항:**
-- "저번주/지난주" = 이번주가 아닌 바로 전 주
-- "이번주" = 현재 속한 주 (월요일~일요일)
-- "다음주" = 이번주 다음 주
+**주간 계산 예시 (오늘이 2025-07-06 일요일인 경우):**
+- "저번주 월요일" → 2025-06-30 - 7일 = 2025-06-23
+- "저번주 화요일" → 2025-07-01 - 7일 = 2025-06-24  
+- "저번주 수요일" → 2025-07-02 - 7일 = 2025-06-25
+- "저번주 목요일" → 2025-07-03 - 7일 = 2025-06-26
+- "저번주 금요일" → 2025-07-04 - 7일 = 2025-06-27
+- "저번주 토요일" → 2025-07-05 - 7일 = 2025-06-28
+- "저번주 일요일" → 2025-07-06 - 7일 = 2025-06-29
+
+**중요한 계산 공식:**
+- 저번주 X요일 = (이번주 X요일) - 7일
+- 이번주 월요일 = 2025-06-30, 화요일 = 2025-07-01, ..., 일요일 = 2025-07-06
+
+**중요: 단순한 뺄셈으로 계산하세요**
+- "N일 전" → 오늘({today_iso})에서 정확히 N일 빼기
 
 사용자 질문: "{user_query}"
 
-정확히 계산해서 YYYY-MM-DD 형식으로만 답변하세요. 날짜 표현이 없으면 "없음"이라고 답변하세요.
+계산 과정을 간단히 보여주고, 반드시 마지막에 "최종결과: YYYY-MM-DD" 형식으로 답변하세요.
+날짜 표현이 없으면 "최종결과: 없음"이라고 답변하세요.
+
+예시:
+- 질문: "5일 전" → 답변: "5일 전 = 2025-07-06 - 5일 = 최종결과: 2025-07-01"
+- 질문: "8일 전" → 답변: "8일 전 = 2025-07-06 - 8일 = 최종결과: 2025-06-28"
+- 질문: "저번주 금요일" → 답변: "이번주 금요일(2025-07-04) - 7일 = 최종결과: 2025-06-27"
+- 질문: "저번주 화요일" → 답변: "이번주 화요일(2025-07-01) - 7일 = 최종결과: 2025-06-24"
 
 답변: """
         
         from langchain_core.messages import HumanMessage
         
+        print(f"📅 LLM에게 날짜 계산 요청 중...")
+        print(f"📅 입력 질문: '{user_query}'")
+        print(f"📅 오늘 날짜 컨텍스트: {today_iso} ({today_weekday_korean})")
+        
         messages = [HumanMessage(content=date_calculation_prompt)]
         response = llm.invoke(messages)
         calculated_date = response.content.strip()
         
-        # YYYY-MM-DD 형식 검증
+        print(f"📅 LLM 원본 응답: '{calculated_date}'")
+        
+        # 최종 결과 날짜 추출 시도
         import re
-        date_match = re.search(r'(\d{4}-\d{2}-\d{2})', calculated_date)
-        if date_match:
-            return date_match.group(1)
+        
+        # 1순위: "최종결과", "결과", "답변" 뒤의 날짜 찾기
+        final_patterns = [
+            r'최종결과\s*:?\s*(\d{4}-\d{2}-\d{2})',
+            r'결과\s*:?\s*(\d{4}-\d{2}-\d{2})',
+            r'답변\s*:?\s*(\d{4}-\d{2}-\d{2})',
+            r'따라서.*?(\d{4}-\d{2}-\d{2})',
+            r'그러므로.*?(\d{4}-\d{2}-\d{2})'
+        ]
+        
+        extracted_date = None
+        for pattern in final_patterns:
+            match = re.search(pattern, calculated_date, re.IGNORECASE)
+            if match:
+                extracted_date = match.group(1)
+                print(f"📅 최종 결과 패턴으로 추출된 날짜: {extracted_date}")
+                break
+        
+        # 2순위: 모든 날짜 중 마지막 날짜 사용
+        if not extracted_date:
+            all_dates = re.findall(r'(\d{4}-\d{2}-\d{2})', calculated_date)
+            if all_dates:
+                extracted_date = all_dates[-1]  # 마지막 날짜 사용
+                print(f"📅 마지막 날짜로 추출: {extracted_date}")
+        
+        if extracted_date:
+            print(f"📅 최종 추출된 날짜: {extracted_date}")
+            
+            # 날짜 검증
+            try:
+                parsed_date = datetime.strptime(extracted_date, '%Y-%m-%d')
+                print(f"📅 날짜 검증 성공: {extracted_date}")
+                return extracted_date
+            except ValueError:
+                print(f"📅 날짜 형식 오류: {extracted_date}")
+                return "없음"
         else:
             if "없음" in calculated_date:
+                print(f"📅 날짜 표현 없음 감지")
                 return "없음"
-            print(f"LLM 날짜 계산 실패: {calculated_date}")
+            print(f"📅 날짜 추출 실패: {calculated_date}")
             return "없음"
             
     except Exception as e:

@@ -37,6 +37,39 @@ def get_stock_price_at_date(ticker, date):
         print(f"yfinance 오류 발생: {e}")
         return None
 
+def get_open_price_at_date(ticker: str, date: str) -> float:
+    """
+    지정된 티커와 날짜의 시가(Opening Price)만 반환합니다.
+    (한국 주식은 pykrx, 해외 주식은 yfinance 사용)
+    """
+    import yfinance as yf
+    import pandas as pd
+    from pykrx import stock
+    target_date = pd.to_datetime(date)
+    today = pd.Timestamp.now()
+    if target_date > today:
+        target_date = today
+    # pykrx (한국 주식)
+    if ticker.endswith('.KS') or ticker.endswith('.KQ'):
+        try:
+            ticker_num = ticker.split('.')[0]
+            date_str = target_date.strftime('%Y%m%d')
+            market = "KOSPI" if ticker.endswith('.KS') else "KOSDAQ"
+            df = stock.get_market_ohlcv_by_ticker(date_str, market=market)
+            if not df.empty and ticker_num in df.index:
+                return float(df.loc[ticker_num, '시가'])
+        except:
+            pass
+    # yfinance (해외 주식)
+    stock_yf = yf.Ticker(ticker)
+    hist = stock_yf.history(start=date, end=(target_date + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
+    if not hist.empty:
+        return float(hist['Open'].iloc[0])
+    hist_before = stock_yf.history(end=date, period="5d")
+    if not hist_before.empty:
+        return float(hist_before['Open'].iloc[-1])
+    return None
+
 def get_stock_price(ticker, date):
     """
     호환성을 위한 래퍼 함수

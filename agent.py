@@ -25,9 +25,12 @@ class AgentState(TypedDict):
     date: str
     market: str  # "ALL", "KOSPI", "KOSDAQ"
     threshold_percent: Optional[float]  # TASK 2용 거래량 증가율 기준
+    price_type: str  # "open", "close", "volume", "all" 중 하나
     
     # 데이터 조회 결과
     stock_price: Optional[float]
+    open_price: Optional[float]  # 시가
+    volume: Optional[int]        # 거래량
     top_stocks: Optional[List[str]]
     volume_change_stocks: Optional[List[str]]  # TASK 2용 거래량 변화 종목들
     error_message: Optional[str]
@@ -60,16 +63,49 @@ def get_clova_llm():
 # 도구 함수들
 # --------------------------------------------------------------------------
 def calculate_date_with_llm(user_query: str) -> str:
-    """LLM을 사용하여 사용자 질문에서 날짜를 추출하고 계산합니다."""
+    """LLM을 사용하여 사용자 질문에서 날짜를 추출하고 계산합니다. (영업일 기준 N일 전 지원, 공휴일 포함)"""
+    # re를 항상 사용할 수 있도록 import를 함수 맨 위로 이동
     today = datetime.now()
     today_str = today.strftime('%Y년 %m월 %d일')
     today_weekday = today.strftime('%A')  # 영어 요일
     today_weekday_korean = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일'][today.weekday()]
     today_iso = today.strftime('%Y-%m-%d')
     
+    def get_n_business_days_ago(n: int, from_date: datetime = None) -> datetime:
+        """from_date에서 n 영업일 전 날짜 반환 (주말+공휴일 제외)"""
+        if from_date is None:
+            from_date = datetime.now()
+        # pykrx에서 해당 연도 휴장일(공휴일+임시휴장) 리스트 가져오기
+        holidays = set()
+        for y in range(from_date.year-1, from_date.year+1):
+            try:
+                holidays.update(stock.get_market_holidays(year=y))
+            except:
+                pass
+        holidays = set(pd.to_datetime(list(holidays)).date)
+        days = 0
+        current = from_date
+        while days < n:
+            current -= timedelta(days=1)
+            # 주말 또는 공휴일이면 건너뜀
+            if current.weekday() >= 5:
+                continue
+            if current.date() in holidays:
+                continue
+            days += 1
+        return current
+    
     try:
         llm = get_clova_llm()
-        
+        # N일 전 패턴 추출
+        n_days_ago_match = re.search(r'(\d+)일[\s]*전', user_query)
+        n_days_ago = None
+        if n_days_ago_match:
+            n_days_ago = int(n_days_ago_match.group(1))
+            business_day = get_n_business_days_ago(n_days_ago, today)
+            business_day_str = business_day.strftime('%Y-%m-%d')
+        else:
+            business_day_str = None
         date_calculation_prompt = f"""오늘: {today_str} ({today_weekday_korean}, {today_iso})
 
 **핵심 목표: 사용자 질문에서 날짜 표현을 찾아서 반드시 YYYY-MM-DD 형식으로 변환해주세요.**
@@ -81,13 +117,13 @@ def calculate_date_with_llm(user_query: str) -> str:
 - "내년", "다음해" → 2026년
 
 **상대적 날짜 계산:**
-- N일 전 = 오늘 날짜에서 N일을 빼기
+- N일 전 = 오늘 날짜에서 N일을 빼기 (단, 주말과 공휴일은 건너뛰고 영업일 기준으로 계산)
 - 저번주 X요일 = 지난주(이번주 -7일)의 해당 요일
 
 **구체적인 계산 예시 (오늘 기준: {today_iso}):**
-- "1일 전" → {(datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')}
-- "8일 전" → {(datetime.now() - timedelta(days=8)).strftime('%Y-%m-%d')}
-- "어제" → {(datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')}
+- "1일 전" → {(get_n_business_days_ago(1, today)).strftime('%Y-%m-%d')}
+- "8일 전" → {(get_n_business_days_ago(8, today)).strftime('%Y-%m-%d')}
+- "어제" → {(get_n_business_days_ago(1, today)).strftime('%Y-%m-%d')}
 - "오늘" → {today_iso}
 
 **주간 계산 예시:**
@@ -104,27 +140,24 @@ def calculate_date_with_llm(user_query: str) -> str:
 **응답 예시:**
 - "제작년 9월 11일" → "제작년은 2023년을 의미합니다. 최종결과: 2023-09-11"
 - "작년 12월 25일" → "작년은 2024년을 의미합니다. 최종결과: 2024-12-25"
-- "8일 전" → "8일 전 = 2025-07-06 - 8일 = 최종결과: 2025-06-28"
+- "8일 전" → "8일 전 = {today_iso} 기준 영업일 8일 전 = 최종결과: {get_n_business_days_ago(8, today).strftime('%Y-%m-%d')}"
 - "저번주 금요일" → "저번주 금요일 = 2025-07-04 - 7일 = 최종결과: 2025-06-27"
 
 답변: """
-        
         from langchain_core.messages import HumanMessage
-        
         print(f"📅 LLM에게 날짜 계산 요청 중...")
         print(f"📅 입력 질문: '{user_query}'")
         print(f"📅 오늘 날짜 컨텍스트: {today_iso} ({today_weekday_korean})")
-        
+        # N일 전이면 LLM 호출 생략하고 직접 반환
+        if n_days_ago is not None:
+            print(f"📅 영업일(공휴일 포함) 기준 {n_days_ago}일 전: {business_day_str}")
+            return business_day_str
         messages = [HumanMessage(content=date_calculation_prompt)]
         response = llm.invoke(messages)
         calculated_date = response.content.strip()
-        
         print(f"📅 LLM 원본 응답: '{calculated_date}'")
-        
         # 최종 결과 날짜 추출 시도
-        import re
         
-        # 1순위: "최종결과", "결과", "답변" 뒤의 날짜 찾기
         final_patterns = [
             r'최종결과\s*:?\s*(\d{4}-\d{2}-\d{2})',
             r'결과\s*:?\s*(\d{4}-\d{2}-\d{2})',
@@ -132,7 +165,6 @@ def calculate_date_with_llm(user_query: str) -> str:
             r'따라서.*?(\d{4}-\d{2}-\d{2})',
             r'그러므로.*?(\d{4}-\d{2}-\d{2})'
         ]
-        
         extracted_date = None
         for pattern in final_patterns:
             match = re.search(pattern, calculated_date, re.IGNORECASE)
@@ -140,18 +172,13 @@ def calculate_date_with_llm(user_query: str) -> str:
                 extracted_date = match.group(1)
                 print(f"📅 최종 결과 패턴으로 추출된 날짜: {extracted_date}")
                 break
-        
-        # 2순위: 모든 날짜 중 마지막 날짜 사용
         if not extracted_date:
             all_dates = re.findall(r'(\d{4}-\d{2}-\d{2})', calculated_date)
             if all_dates:
-                extracted_date = all_dates[-1]  # 마지막 날짜 사용
+                extracted_date = all_dates[-1]
                 print(f"📅 마지막 날짜로 추출: {extracted_date}")
-        
         if extracted_date:
             print(f"📅 최종 추출된 날짜: {extracted_date}")
-            
-            # 날짜 검증
             try:
                 parsed_date = datetime.strptime(extracted_date, '%Y-%m-%d')
                 print(f"📅 날짜 검증 성공: {extracted_date}")
@@ -165,12 +192,11 @@ def calculate_date_with_llm(user_query: str) -> str:
                 return "없음"
             print(f"📅 날짜 추출 실패: {calculated_date}")
             return "없음"
-            
     except Exception as e:
         print(f"LLM 날짜 계산 오류: {e}")
         return "없음"
-def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
-    """지정된 티커와 날짜의 주식 종가를 가져옵니다."""
+def get_stock_price_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, int]]:
+    """지정된 티커와 날짜의 주식 시가, 종가, 거래량을 가져옵니다."""
     try:
         target_date = pd.to_datetime(date)
         today = pd.Timestamp.now()
@@ -180,76 +206,56 @@ def get_stock_price_at_date(ticker: str, date: str) -> Optional[float]:
             print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
             target_date = today
         
-        # 먼저 pykrx로 한국 주식 데이터 조회 시도
+        # pykrx로 한국 주식 데이터 조회 시도
         if ticker.endswith('.KS') or ticker.endswith('.KQ'):
             try:
-                # 티커에서 숫자 부분만 추출
                 ticker_num = ticker.split('.')[0]
-                
-                # 주말이나 휴일인 경우 가장 최근 거래일로 조정
                 attempts = 0
                 max_attempts = 10
                 original_date = target_date
-                
                 while attempts < max_attempts:
                     date_str = target_date.strftime('%Y%m%d')
-                    
-                    # 주말인지 확인
                     if target_date.weekday() >= 5:
                         target_date = target_date - pd.Timedelta(days=target_date.weekday()-4)
                         attempts += 1
                         continue
-                    
                     try:
-                        # pykrx로 종가 조회
                         if ticker.endswith('.KS'):
                             df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
                         else:
                             df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
-                        
                         if not df.empty and ticker_num in df.index:
+                            open_price = df.loc[ticker_num, '시가']
                             close_price = df.loc[ticker_num, '종가']
+                            volume = df.loc[ticker_num, '거래량']
                             if target_date.strftime('%Y-%m-%d') != date:
                                 print(f"Info: {date}은 거래일이 아닙니다. 가장 가까운 거래일인 {target_date.strftime('%Y-%m-%d')}의 데이터를 사용합니다.")
-                            return float(close_price)
+                            return float(open_price), float(close_price), int(volume)
                     except Exception as e:
                         pass
-                    
-                    # 하루 전으로 이동
                     target_date = target_date - pd.Timedelta(days=1)
                     attempts += 1
-                
                 print(f"pykrx에서 {ticker} 데이터를 찾을 수 없습니다. yfinance로 대체합니다.")
-                
             except Exception as e:
                 print(f"pykrx 조회 실패: {e}. yfinance로 대체합니다.")
-        
         # yfinance로 조회
         stock_yf = yf.Ticker(ticker)
-        
-        # 미래 날짜인 경우 현재까지의 데이터만 조회
         if pd.to_datetime(date) > today:
             hist = stock_yf.history(period="5d")
         else:
             hist = stock_yf.history(start=date, end=(pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
-        
         if not hist.empty:
             if pd.to_datetime(date) > today:
-                # 미래 날짜인 경우 가장 최근 데이터 사용
-                latest_price = hist['Close'].iloc[-1]
-                latest_date = hist.index[-1].strftime('%Y-%m-%d')
-                print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일인 {latest_date}의 데이터를 사용합니다.")
-                return latest_price
+                latest = hist.iloc[-1]
+                return float(latest['Open']), float(latest['Close']), int(latest['Volume'])
             else:
-                return hist['Close'].iloc[0]
+                row = hist.iloc[0]
+                return float(row['Open']), float(row['Close']), int(row['Volume'])
         else:
-            # 해당 날짜가 비거래일인 경우 가장 가까운 거래일 데이터 조회
             hist_before = stock_yf.history(end=date, period="5d")
             if not hist_before.empty:
-                latest_price = hist_before['Close'].iloc[-1]
-                latest_date = hist_before.index[-1].strftime('%Y-%m-%d')
-                print(f"Info: {date}은 거래일이 아닙니다. 가장 가까운 거래일인 {latest_date}의 데이터를 사용합니다.")
-                return latest_price
+                latest = hist_before.iloc[-1]
+                return float(latest['Open']), float(latest['Close']), int(latest['Volume'])
             return None
     except Exception as e:
         print(f"주가 조회 오류 발생: {e}")
@@ -573,17 +579,22 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     
     return result_names, None
 
-def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional[float]]:
-    """LLM 기반 의도 분석"""
+def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional[float], str]:
+    """LLM 기반 의도 분석 (price_type 추가, 날짜 실패시 방어)"""
     user_query_lower = user_query.lower()
-    
-    # LLM을 사용해 날짜 계산
     date_to_check = calculate_date_with_llm(user_query)
-    
     if date_to_check != "없음":
         print(f"LLM 날짜 계산 결과: {date_to_check}")
-    
-    # TASK 2: 거래량 변화 검색 (전날 대비 X% 이상) - 다양한 패턴 지원
+    # price_type 판별
+    if "시가" in user_query or "open" in user_query_lower:
+        price_type = "open"
+    elif "종가" in user_query or "close" in user_query_lower:
+        price_type = "close"
+    elif "거래량" in user_query or "volume" in user_query_lower:
+        price_type = "volume"
+    else:
+        price_type = "all"
+    # 거래량 변화 패턴 등 기존 코드 동일
     volume_change_patterns = [
         r'거래량.*전날.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
         r'거래량.*전일.*대비.*?(\d+(?:\.\d+)?)%.*이상.*오른.*종목',
@@ -604,26 +615,20 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional
         r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*상승',
         r'.*거래량.*?(\d+(?:\.\d+)?)%.*이상.*증가'
     ]
-    
     for pattern in volume_change_patterns:
         volume_change_match = re.search(pattern, user_query_lower)
         if volume_change_match:
             threshold = float(volume_change_match.group(1))
             if date_to_check == "없음":
                 date_to_check = datetime.now().strftime('%Y-%m-%d')
-            return "get_volume_change_stocks", "없음", "없음", date_to_check, threshold
-    
+            return "get_volume_change_stocks", "없음", "없음", date_to_check, threshold, price_type
     # 거래량 상위 종목 질문인지 확인 (거래량 변화 패턴이 아닌 경우에만)
     volume_keywords = ["거래량", "상위", "탑", "top", "많이", "인기"]
     exclude_keywords = ["%", "이상", "오른", "상승", "증가", "전일", "전날"]  # 거래량 변화 키워드
-    
-    # 거래량 변화가 아닌 단순 거래량 상위 종목 질문인지 확인
     has_volume_keywords = any(keyword in user_query_lower for keyword in volume_keywords)
     has_exclude_keywords = any(keyword in user_query_lower for keyword in exclude_keywords)
-    
     if has_volume_keywords and not has_exclude_keywords and date_to_check != "없음":
-        return "get_top_volume_stocks", "없음", "없음", date_to_check, None
-    
+        return "get_top_volume_stocks", "없음", "없음", date_to_check, None, price_type
     # 회사명과 티커 매핑 (주요 종목들)
     company_ticker_map = {
         "삼성전자": "005930.KS", "삼전": "005930.KS",
@@ -635,27 +640,27 @@ def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional
         "lg화학": "051910.KS",
         "삼성sdi": "006400.KS", "삼성에스디아이": "006400.KS"
     }
-    
-    # 특정 종목 주가 질문인지 확인
     for company_name, ticker in company_ticker_map.items():
         if company_name in user_query_lower:
-            price_keywords = ["주가", "종가", "가격", "얼마"]
-            if any(keyword in user_query_lower for keyword in price_keywords) and date_to_check != "없음":
-                return "get_stock_price", company_name, ticker, date_to_check, None
-    
-    return "general_question", "없음", "없음", date_to_check, None
+            price_keywords = ["주가", "종가", "가격", "얼마", "시가", "거래량"]
+            # 날짜가 "없음"이어도, 오늘 날짜로 대체해서라도 티커 매칭이 되도록 보완
+            if any(keyword in user_query_lower for keyword in price_keywords):
+                if date_to_check == "없음":
+                    date_to_check = datetime.now().strftime('%Y-%m-%d')
+                return "get_stock_price", company_name, ticker, date_to_check, None, price_type
+    return "general_question", "없음", "없음", date_to_check, None, price_type
 
 # --------------------------------------------------------------------------
 # LangGraph 노드들
 # --------------------------------------------------------------------------
 def analyze_intent_node(state: AgentState) -> AgentState:
     """사용자 질문의 의도와 엔티티를 분석하는 노드"""
-    print("🔍 1단계: 의도 분석 중...")
+    print("�� 1단계: 의도 분석 중...")
     
     user_query = state["user_query"]
     
-    # 먼저 간단한 패턴 매칭으로 의도 분석 시도
-    intent, company_name, ticker, date_to_check, threshold_percent = analyze_intent_simple(user_query)
+    # 먼저 간단한 패턴 매칭으로 의도 분석 시도 (price_type 추가)
+    intent, company_name, ticker, date_to_check, threshold_percent, price_type = analyze_intent_simple(user_query)
     
     # 패턴 매칭이 실패하면 LLM 사용
     if intent == "general_question" and any(keyword in user_query.lower() for keyword in ["거래량", "주가", "종가"]):
@@ -716,6 +721,7 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         "date": date_to_check,
         "market": market,
         "threshold_percent": threshold_percent,
+        "price_type": price_type,
         "step": "intent_analyzed"
     })
     
@@ -723,29 +729,27 @@ def analyze_intent_node(state: AgentState) -> AgentState:
 
 def get_stock_price_node(state: AgentState) -> AgentState:
     """특정 종목의 주가를 조회하는 노드"""
-    print("📈 2단계: 주가 조회 중...")
-    
+    print(" 2단계: 주가 조회 중...")
     ticker = state["ticker"]
     date = state["date"]
     company_name = state["company_name"]
-    
     print(f"도구 사용: get_stock_price_at_date(ticker='{ticker}', date='{date}')")
-    
-    price = get_stock_price_at_date(ticker, date)
-    
-    if price is not None:
+    result = get_stock_price_at_date(ticker, date)
+    if result is not None:
+        open_price, close_price, volume = result
         state.update({
-            "stock_price": price,
+            "open_price": open_price,
+            "stock_price": close_price,
+            "volume": volume,
             "success": True,
             "step": "stock_price_retrieved"
         })
     else:
         state.update({
-            "error_message": f"'{company_name}'({ticker})의 {date} 주가 정보를 조회하는 데 실패했습니다.",
+            "error_message": f"'{company_name}'({ticker})의 {date} 시가/종가/거래량 정보를 조회하는 데 실패했습니다.",
             "success": False,
             "step": "stock_price_failed"
         })
-    
     return state
 
 def get_volume_stocks_node(state: AgentState) -> AgentState:
@@ -802,32 +806,34 @@ def get_volume_change_node(state: AgentState) -> AgentState:
     return state
 
 def generate_response_node(state: AgentState) -> AgentState:
-    """최종 응답을 생성하는 노드"""
+    """최종 응답을 생성하는 노드 (price_type에 따라 분기)"""
     print("✨ 3단계: 최종 답변 생성 중...")
-    
     user_query = state["user_query"]
     intent = state["intent"]
     success = state["success"]
-    
-    # 주가 조회의 경우 LLM 사용하지 않고 직접 정확한 응답 생성
+    price_type = state.get("price_type", "all")
     if intent == "get_stock_price" and success:
         company_name = state["company_name"]
         date = state["date"]
-        price = state["stock_price"]
-        
-        # 날짜를 더 친숙한 형태로 변환
+        open_price = state["open_price"]
+        close_price = state["stock_price"]
+        volume = state["volume"]
         from datetime import datetime
         date_obj = datetime.strptime(date, '%Y-%m-%d')
         formatted_date = date_obj.strftime('%Y년 %m월 %d일')
-        
-        final_answer = f"네. {formatted_date} {company_name}의 종가는 {price:,.0f}원이었습니다.\n\n더 궁금하신 점이 있으시면 언제든지 말씀해 주세요!"
-        
+        if price_type == "open":
+            final_answer = f"네. {formatted_date} {company_name}의 시가는 {open_price:,.0f}원입니다."
+        elif price_type == "close":
+            final_answer = f"네. {formatted_date} {company_name}의 종가는 {close_price:,.0f}원입니다."
+        elif price_type == "volume":
+            final_answer = f"네. {formatted_date} {company_name}의 거래량은 {volume:,}주입니다."
+        else:
+            final_answer = f"네. {formatted_date} {company_name}의 시가: {open_price:,.0f}원, 종가: {close_price:,.0f}원, 거래량: {volume:,}주 입니다.\n\n더 궁금하신 점이 있으시면 언제든지 말씀해 주세요!"
         state.update({
             "final_answer": final_answer,
             "step": "response_generated"
         })
         return state
-    
     # 그 외의 경우에만 LLM 사용
     try:
         llm = get_clova_llm()
@@ -976,7 +982,10 @@ def run_stock_agent(user_query: str) -> str:
         "date": "",
         "market": "ALL",
         "threshold_percent": None,
+        "price_type": "all", # 초기값 설정
         "stock_price": None,
+        "open_price": None,
+        "volume": None,
         "top_stocks": None,
         "volume_change_stocks": None,
         "error_message": None,

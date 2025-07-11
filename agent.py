@@ -11,6 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langchain_naver import ChatClovaX
 import pandas_ta as ta  # 기술적 지표 라이브러리
 import numpy as np
+from typing import Tuple, Optional, List
 
 # --------------------------------------------------------------------------
 # State 정의
@@ -714,8 +715,9 @@ def get_fallback_volume_stocks(date: str, top_n: int) -> Tuple[Optional[List[str
     
     return result_names, None
 
+
 def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "ALL") -> Tuple[Optional[List[str]], Optional[str]]:
-    """RSI 조건을 만족하는 종목들 조회 (pandas_ta와 벡터화 연산으로 최적화)
+    """RSI 조건을 만족하는 종목들 조회 (steps.md Phase 1 정확히 따른 구현)
     
     Args:
         date: 조회 날짜
@@ -724,95 +726,137 @@ def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "A
         market: "ALL", "KOSPI", "KOSDAQ"
     """
     try:
-        print(f"🚀 RSI 분석 시작: {date} (조건: {condition} {threshold})")
-        
-        # 날짜 계산 (RSI 계산을 위해 최소 15일의 데이터 필요, 여유있게 50일)
+        # 14일간 데이터 필요 (RSI 계산용 - 최소한으로 단축)
         end_date = pd.to_datetime(date)
-        start_date = end_date - pd.Timedelta(days=50)
+        start_date = end_date - pd.Timedelta(days=25)  # 휴일 고려해서 여유있게
         
-        # 🔥 최적화 1: 날짜별 데이터 배치 수집
-        print("📅 거래일별 데이터 수집 중...")
-        all_data_list = []
-        # 'B' (Business day) frequency for date_range to skip weekends
-        date_range = pd.date_range(start=start_date, end=end_date, freq='B')
+        date_range = pd.date_range(start=start_date, end=end_date, freq='D')
+        trading_dates = [d for d in date_range if d.weekday() < 5][-14:]  # 최근 14거래일
         
-        for trading_date in reversed(date_range): # 최신 데이터부터 수집
-            date_str = trading_date.strftime('%Y%m%d')
-            try:
-                daily_data = pd.DataFrame()
-                if market == "ALL":
-                    kospi_df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
-                    kosdaq_df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
-                    daily_data = pd.concat([kospi_df, kosdaq_df])
-                else:
-                    daily_data = stock.get_market_ohlcv_by_ticker(date_str, market=market)
+        result_stocks = []
+        
+        # 시장별 티커 리스트 조회
+        target_date_str = end_date.strftime('%Y%m%d')
+        
+        if market == "ALL":
+            kospi_df = stock.get_market_ohlcv_by_ticker(target_date_str, market="KOSPI")
+            kosdaq_df = stock.get_market_ohlcv_by_ticker(target_date_str, market="KOSDAQ")
+            all_tickers = list(kospi_df.index) + list(kosdaq_df.index)
+        else:
+            market_df = stock.get_market_ohlcv_by_ticker(target_date_str, market=market)
+            all_tickers = list(market_df.index)
+        
+        # 전수조사를 위한 RSI 계산 (상세 로그 포함)
+        print(f"📊 전수조사 시작: 총 {len(all_tickers)}개 종목 분석")
+        print(f"📅 분석 기간: {len(trading_dates)}개 거래일 ({trading_dates[0].strftime('%Y-%m-%d')} ~ {trading_dates[-1].strftime('%Y-%m-%d')})")
+        
+        analyzed_count = 0
+        valid_rsi_count = 0
+        error_count = 0
+        
+        for i, ticker in enumerate(all_tickers):
+            # 주기적으로 진행 상황 출력
+            if i % 50 == 0:
+                print(f"📈 진행률: {i}/{len(all_tickers)} ({i/len(all_tickers)*100:.1f}%) | 분석완료: {analyzed_count} | RSI계산성공: {valid_rsi_count} | 조건만족: {len(result_stocks)} | 오류: {error_count}")
+            
+            # 충분한 결과가 나오면 조기 종료
+            if len(result_stocks) >= 15:
+                print(f"✅ 충분한 결과 {len(result_stocks)}개를 찾았으므로 조기 종료합니다.")
+                break
                 
-                if not daily_data.empty:
-                    daily_data['date'] = trading_date
-                    all_data_list.append(daily_data)
-                    print(f"  ✅ {date_str}: {len(daily_data)} 종목")
-            except Exception:
-                # pykrx returns an empty dataframe or raises an error for non-trading days (holidays)
-                print(f"  🟡 {date_str}: 데이터 없음 (비거래일 가능성)")
+            try:
+                analyzed_count += 1
+                
+                # 상세 로그: 특정 종목들은 자세히 출력
+                if i < 5 or i % 100 == 0:
+                    print(f"   🔍 분석 중: {ticker} ({i+1}/{len(all_tickers)})")
+                
+                # 14일간 종가 데이터 수집 (RSI 계산에 필요한 최소 기간)
+                close_prices = []
+                for j, trading_date in enumerate(trading_dates):
+                    date_str = trading_date.strftime('%Y%m%d')
+                    try:
+                        if market == "ALL":
+                            # KOSPI 먼저 시도
+                            try:
+                                df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSPI")
+                                if ticker in df.index:
+                                    close_prices.append(df.loc[ticker, '종가'])
+                                    continue
+                            except:
+                                pass
+                            # KOSDAQ 시도
+                            try:
+                                df = stock.get_market_ohlcv_by_ticker(date_str, market="KOSDAQ")
+                                if ticker in df.index:
+                                    close_prices.append(df.loc[ticker, '종가'])
+                            except:
+                                pass
+                        else:
+                            df = stock.get_market_ohlcv_by_ticker(date_str, market=market)
+                            if ticker in df.index:
+                                close_prices.append(df.loc[ticker, '종가'])
+                    except:
+                        continue
+                
+                # 상세 로그: 데이터 수집 결과
+                if i < 5 or i % 100 == 0:
+                    print(f"   📊 {ticker}: {len(close_prices)}일 데이터 수집됨")
+                
+                if len(close_prices) >= 14:  # RSI 계산 최소 기간
+                    # pandas_ta로 RSI 계산
+                    prices_series = pd.Series(close_prices)
+                    rsi_values = ta.rsi(prices_series, length=14)
+                    
+                    if not rsi_values.empty and not pd.isna(rsi_values.iloc[-1]):
+                        current_rsi = rsi_values.iloc[-1]
+                        valid_rsi_count += 1
+                        
+                        # 상세 로그: RSI 값
+                        if i < 5 or i % 100 == 0:
+                            print(f"   📈 {ticker}: RSI = {current_rsi:.1f}")
+                        
+                        # 조건 확인
+                        if condition == "overbought" and current_rsi >= threshold:
+                            try:
+                                company_name = stock.get_market_ticker_name(ticker)
+                                result_stocks.append(f"{company_name}(RSI:{current_rsi:.1f})")
+                                print(f"🎯 발견! {company_name}({ticker}) - RSI: {current_rsi:.1f}")
+                            except:
+                                result_stocks.append(f"{ticker}(RSI:{current_rsi:.1f})")
+                                print(f"🎯 발견! {ticker} - RSI: {current_rsi:.1f}")
+                        elif condition == "oversold" and current_rsi <= threshold:
+                            try:
+                                company_name = stock.get_market_ticker_name(ticker)
+                                result_stocks.append(f"{company_name}(RSI:{current_rsi:.1f})")
+                                print(f"🎯 발견! {company_name}({ticker}) - RSI: {current_rsi:.1f}")
+                            except:
+                                result_stocks.append(f"{ticker}(RSI:{current_rsi:.1f})")
+                                print(f"🎯 발견! {ticker} - RSI: {current_rsi:.1f}")
+                        
+            except Exception as e:
+                error_count += 1
+                if i < 5:  # 초기 몇 개는 에러도 출력
+                    print(f"   ❌ {ticker} 분석 실패: {e}")
                 continue
         
-        if len(all_data_list) < 15: # RSI(14) 계산에 최소 15일 데이터 필요
-            return None, f"RSI 계산에 필요한 데이터(최소 15일)를 수집하지 못했습니다. 수집된 기간: {len(all_data_list)}일"
+        print(f"📊 전수조사 완료!")
+        print(f"   - 총 대상 종목: {len(all_tickers)}개")
+        print(f"   - 분석 완료: {analyzed_count}개")
+        print(f"   - RSI 계산 성공: {valid_rsi_count}개")
+        print(f"   - 조건 만족 종목: {len(result_stocks)}개")
+        print(f"   - 오류 발생: {error_count}개")
         
-        # 🔥 최적화 2: 데이터프레임 통합 및 피벗
-        print("🔄 종목별 데이터 재구성 중...")
-        combined_df = pd.concat(all_data_list)
-        combined_df.reset_index(inplace=True)
-        combined_df.rename(columns={'티커': 'ticker'}, inplace=True)
-        
-        # 종가 데이터만으로 피벗 테이블 생성
-        close_prices_df = combined_df.pivot_table(index='date', columns='ticker', values='종가')
-        
-        # RSI 계산에 사용될 데이터는 시간 순서대로 정렬되어야 함
-        close_prices_df.sort_index(inplace=True)
-
-        # 🔥 최적화 3: 벡터화된 RSI 계산 (pandas_ta 사용)
-        print(f"📊 RSI 계산 중 ({len(close_prices_df.columns)} 종목)...")
-        # pandas-ta를 데이터프레임에 직접 적용
-        rsi_df = ta.rsi(close_prices_df, length=14)
-        
-        if rsi_df is None or rsi_df.empty:
-            return None, "RSI 계산에 실패했습니다."
-            
-        # 마지막 날짜(조회 기준일)의 RSI 값 가져오기
-        latest_rsi = rsi_df.iloc[-1]
-        
-        # 조건에 맞는 종목 필터링
+        # RSI 기준으로 정렬
         if condition == "overbought":
-            filtered_series = latest_rsi[latest_rsi >= threshold]
-        else:  # oversold
-            filtered_series = latest_rsi[latest_rsi <= threshold]
-            
-        if filtered_series.empty:
-            return [], f"해당 날짜에 RSI {condition} 조건을 만족하는 종목이 없습니다."
-            
-        # 🔥 최적화 4: 결과 포맷팅 및 정렬
-        print(f"✅ RSI 분석 완료: {len(filtered_series)} 종목 발견")
-        if condition == "overbought":
-            filtered_series = filtered_series.sort_values(ascending=False)
+            result_stocks.sort(key=lambda x: float(x.split('RSI:')[1].split(')')[0]), reverse=True)
         else:
-            filtered_series = filtered_series.sort_values(ascending=True)
-            
-        result_stocks = []
-        for ticker, rsi_value in filtered_series.head(15).items():  # 상위 15개만 반환
-            try:
-                company_name = stock.get_market_ticker_name(ticker)
-                result_stocks.append(f"{company_name}(RSI:{rsi_value:.1f})")
-            except:
-                result_stocks.append(f"{ticker}(RSI:{rsi_value:.1f})")
-                
-        return result_stocks, None
+            result_stocks.sort(key=lambda x: float(x.split('RSI:')[1].split(')')[0]))
+        
+        return result_stocks[:15], None  # 상위 15개만 반환
         
     except Exception as e:
-        import traceback
-        print(f"❌ RSI 분석 오류: {str(e)}")
-        traceback.print_exc()
-        return None, f"RSI 분석 중 오류가 발생했습니다: {str(e)}"
+        return None, f"RSI 분석 중 오류: {str(e)}"
 
 def analyze_intent_simple(user_query: str) -> Tuple[str, str, str, str, Optional[float], dict]:
     """확장된 의도 분석"""

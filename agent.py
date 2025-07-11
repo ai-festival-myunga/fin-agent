@@ -787,33 +787,74 @@ def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "A
         for date_str, df in all_price_data.items():
             for ticker in valid_tickers:
                 if ticker in df.index:
-                    price_matrix.loc[ticker, date_str] = df.loc[ticker, '종가']
+                    price = df.loc[ticker, '종가']
+                    # 0 가격은 휴장일이므로 NaN으로 처리
+                    if price > 0:
+                        price_matrix.loc[ticker, date_str] = price
+                    else:
+                        price_matrix.loc[ticker, date_str] = pd.NA
         
         print(f"📊 가격 매트릭스 크기: {price_matrix.shape} (종목 x 날짜)")
         
-        # 4. 벡터화 RSI 계산
+        # 4. 벡터화 RSI 계산 (디버깅 강화)
         print(f"⚡ 벡터화 RSI 계산 중...")
         
         # 각 종목(행)별로 RSI 계산
         rsi_results = {}
         valid_rsi_count = 0
+        error_count = 0
         
-        for ticker in valid_tickers:
+        # 처음 몇 개 종목은 상세히 로그 출력
+        for i, ticker in enumerate(valid_tickers):
             try:
                 # 해당 종목의 가격 시계열 추출
                 price_series = price_matrix.loc[ticker].dropna()
                 
+                # 상세 디버깅: 처음 5개 종목
+                if i < 5:
+                    print(f"   🔍 종목 {ticker}: {len(price_series)}개 가격 데이터")
+                    print(f"      가격 범위: {price_series.min():.0f} ~ {price_series.max():.0f}")
+                    print(f"      가격 샘플: {list(price_series.head(3))}")
+                
                 if len(price_series) >= 14:
                     # pandas_ta로 RSI 계산
-                    rsi_values = ta.rsi(price_series.astype(float), length=14)
-                    if not rsi_values.empty and not pd.isna(rsi_values.iloc[-1]):
-                        current_rsi = rsi_values.iloc[-1]
-                        rsi_results[ticker] = current_rsi
-                        valid_rsi_count += 1
+                    try:
+                        rsi_values = ta.rsi(price_series.astype(float), length=14)
+                        
+                        # 상세 디버깅
+                        if i < 5:
+                            print(f"      RSI 시리즈 길이: {len(rsi_values)}")
+                            print(f"      RSI 마지막 값: {rsi_values.iloc[-1] if not rsi_values.empty else 'Empty'}")
+                        
+                        if not rsi_values.empty and not pd.isna(rsi_values.iloc[-1]):
+                            current_rsi = rsi_values.iloc[-1]
+                            rsi_results[ticker] = current_rsi
+                            valid_rsi_count += 1
+                            
+                            if i < 5:
+                                print(f"      ✅ RSI 계산 성공: {current_rsi:.2f}")
+                        else:
+                            if i < 5:
+                                print(f"      ❌ RSI 값이 NaN 또는 빈 시리즈")
+                    except Exception as rsi_error:
+                        error_count += 1
+                        if i < 5:
+                            print(f"      ❌ RSI 계산 오류: {rsi_error}")
+                else:
+                    if i < 5:
+                        print(f"      ⚠️ 데이터 부족: {len(price_series)}개 (14개 필요)")
+                        
             except Exception as e:
+                error_count += 1
+                if i < 5:
+                    print(f"   ❌ 종목 {ticker} 처리 오류: {e}")
                 continue
+            
+            # 진행률 표시
+            if i % 500 == 0 and i > 0:
+                print(f"   진행률: {i}/{len(valid_tickers)} ({i/len(valid_tickers)*100:.1f}%) - 성공: {valid_rsi_count}, 오류: {error_count}")
         
-        print(f"📊 RSI 계산 완료: {valid_rsi_count}개 종목")
+        print(f"📊 RSI 계산 완료: {valid_rsi_count}개 종목 성공, {error_count}개 오류")
         
         # 5. 조건에 맞는 종목 필터링
         result_stocks = []

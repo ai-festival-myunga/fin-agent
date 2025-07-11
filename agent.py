@@ -728,11 +728,11 @@ def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "A
     try:
         print(f"🚀 고속 RSI 분석 시작: {date} (조건: {condition} {threshold})")
         
-        # 1. 필요한 거래일 계산 (14일)
+        # 1. 필요한 거래일 계산 (14일 + 여유분)
         end_date = pd.to_datetime(date)
-        start_date = end_date - pd.Timedelta(days=25)
+        start_date = end_date - pd.Timedelta(days=35)  # 더 넉넉하게 35일 전부터
         date_range = pd.date_range(start=start_date, end=end_date, freq='D')
-        trading_dates = [d for d in date_range if d.weekday() < 5][-14:]
+        trading_dates = [d for d in date_range if d.weekday() < 5][-20:]  # 최대 20일 수집
         
         print(f"📅 분석 기간: {len(trading_dates)}개 거래일 ({trading_dates[0].strftime('%Y-%m-%d')} ~ {trading_dates[-1].strftime('%Y-%m-%d')})")
         
@@ -772,14 +772,22 @@ def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "A
         for date_str, df in all_price_data.items():
             all_tickers_by_date[date_str] = set(df.index)
         
-        # 최소 10일 이상 데이터가 있는 종목들만 선택
+        # 실제 수집된 거래일 수 확인
+        actual_trading_days = len(all_price_data)
+        print(f"📅 실제 수집된 거래일: {actual_trading_days}개")
+        
+        # RSI 계산에 필요한 최소 일수 조정 (수집된 데이터에 맞춰)
+        min_required_days = min(14, actual_trading_days - 1)  # 최소 13일이라도 RSI 계산 시도
+        print(f"📊 RSI 계산 최소 필요 일수: {min_required_days}개")
+        
+        # 최소 필요 일수 이상 데이터가 있는 종목들만 선택
         ticker_counts = {}
         for date_str, tickers in all_tickers_by_date.items():
             for ticker in tickers:
                 ticker_counts[ticker] = ticker_counts.get(ticker, 0) + 1
         
-        valid_tickers = [ticker for ticker, count in ticker_counts.items() if count >= 10]
-        print(f"📈 분석 대상: {len(valid_tickers)}개 종목 (10일 이상 데이터)")
+        valid_tickers = [ticker for ticker, count in ticker_counts.items() if count >= min_required_days]
+        print(f"📈 분석 대상: {len(valid_tickers)}개 종목 ({min_required_days}일 이상 데이터)")
         
         # 가격 매트릭스 생성: 행(종목), 열(날짜)
         price_matrix = pd.DataFrame(index=valid_tickers, columns=[d.strftime('%Y%m%d') for d in trading_dates])
@@ -816,13 +824,15 @@ def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "A
                     print(f"      가격 범위: {price_series.min():.0f} ~ {price_series.max():.0f}")
                     print(f"      가격 샘플: {list(price_series.head(3))}")
                 
-                if len(price_series) >= 14:
-                    # pandas_ta로 RSI 계산
+                if len(price_series) >= min_required_days:
+                    # pandas_ta로 RSI 계산 (길이를 동적으로 조정)
                     try:
-                        rsi_values = ta.rsi(price_series.astype(float), length=14)
+                        rsi_length = min(14, len(price_series))  # 데이터 길이에 맞춰 RSI 기간 조정
+                        rsi_values = ta.rsi(price_series.astype(float), length=rsi_length)
                         
                         # 상세 디버깅
                         if i < 5:
+                            print(f"      RSI 계산 기간: {rsi_length}일")
                             print(f"      RSI 시리즈 길이: {len(rsi_values)}")
                             print(f"      RSI 마지막 값: {rsi_values.iloc[-1] if not rsi_values.empty else 'Empty'}")
                         
@@ -842,7 +852,7 @@ def get_rsi_stocks(date: str, threshold: float, condition: str, market: str = "A
                             print(f"      ❌ RSI 계산 오류: {rsi_error}")
                 else:
                     if i < 5:
-                        print(f"      ⚠️ 데이터 부족: {len(price_series)}개 (14개 필요)")
+                        print(f"      ⚠️ 데이터 부족: {len(price_series)}개 ({min_required_days}개 필요)")
                         
             except Exception as e:
                 error_count += 1

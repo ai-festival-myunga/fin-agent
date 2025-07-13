@@ -11,7 +11,7 @@ class AgentState(TypedDict):
     company_name: str
     ticker: str
     date: str
-    market: str # "ALL", "KOSPI", "KOSDAQ"
+    market: str # "KRX", "KOSPI", "KOSDAQ", "KONEX"
     threshold_percent: Optional[float] # 거래량 증가율 기준
     price_type: str # "open", "close", "volume", "all" 중 하나
     

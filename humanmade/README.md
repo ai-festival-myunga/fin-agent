@@ -1,4 +1,4 @@
-## [폴더 구조](https://langchain-ai.github.io/langgraph/concepts/application_structure/#overview)
+## [폴더 구조 (출처: LangGraph Platform Application)](https://langchain-ai.github.io/langgraph/concepts/application_structure/#overview)
 ```
 my-app/
 ├── humanmade # all project code lies within here

@@ -14,3 +14,5 @@ my-app/
 └── langgraph.json # configuration file for LangGraph
 ```
 
+### utils/state.py
+- 에이전트가 작업하는 동안의 정보를 모아두는 코드

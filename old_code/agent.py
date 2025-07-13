@@ -223,6 +223,7 @@ def calculate_date_with_llm(user_query: str) -> str:
     except Exception as e:
         print(f"LLM 날짜 계산 오류: {e}")
         return "없음"
+
 def get_stock_price_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, int]]:
     """지정된 티커와 날짜의 주식 시가, 종가, 거래량을 가져옵니다."""
     try:

@@ -1,7 +1,7 @@
 import os
 import re
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import pandas as pd
 from langchain_naver import ChatClovaX
 from langchain_core.messages import HumanMessage
@@ -37,7 +37,112 @@ def calculate_date_with_llm(user_query: str) -> str:
     return "없음"
 
 # ----------------------------LLM 이용 의도 분석----------------------------
-def analyze_intent_node(state):
+def parse_intent_with_llm(user_query: str) -> dict:
+    """ LLM을 사용하여 사용자 질문에서 의도와 엔티티 추출 """
+    
+    intent_extraction_prompt = f"""
+    당신은 사용자의 자연어 질문을 분석하여 주식 정보 조회에 필요한 데이터를 추출하는 금융 전문 AI 어시스턴트입니다.
+
+    ## 주요 임무
+    사용자 질문을 분석하여 아래 JSON 형식에 맞춰 '의도(intent)'와 '핵심 정보(entities)'를 추출하세요.
+
+    ## 참고 정보
+    - **오늘 날짜**: {datetime.now().strftime('%Y-%m-%d')}
+    - **주요 회사 티커 정보 (별칭 포함)**: 
+    {{
+        "삼성전자": "005930.KS", "삼전": "005930.KS",
+        "SK하이닉스": "000660.KS", "하이닉스": "000660.KS",
+        "LG에너지솔루션": "373220.KS", "엔솔": "373220.KS",
+        "현대차": "005380.KS", "현대자동차": "005380.KS",
+        "NAVER": "035420.KS", "네이버": "035420.KS",
+        "카카오": "035720.KS",
+        "셀트리온": "068270.KS"
+    }}
+
+    ## 추출할 '의도(intent)' 종류
+    - `get_stock_price`: 특정 종목의 시가, 종가, 고가, 저가, 등락률, 거래량 등 개별 가격 정보를 물어볼 때
+    - `get_top_volume_stocks`: 특정일의 거래량 상위 종목을 물어볼 때
+    - `get_volume_change_stocks`: 전일 대비 거래량 급증 종목을 물어볼 때
+    - `get_rsi_stocks`: RSI 지표(과매수/과매도)에 따른 종목을 찾을 때
+    - `general_question`: 위 의도에 해당하지 않거나 분석이 불가능한 모든 일반 질문
+
+    ## 추출할 '핵심 정보(entities)' 필드 설명
+    - `company_name`: (String) 회사 이름. 없으면 "없음".
+    - `ticker`: (String) 주식 티커. 없으면 "없음".
+    - `market`: (String) "KOSPI", "KOSDAQ", "KRX" 중 하나. 명시적 언급 없으면 "KRX".
+    - `price_type`: (String) `get_stock_price` 의도일 때만 사용. "open", "high", "low", "close", "volume", "change_rate" 중 하나. 언급 없으면 "close".
+    - `parameters`: (Object) 추가 조건이 있을 경우 사용. 없으면 빈 객체(`{{}}`).
+        - `rsi_threshold`: (Number) RSI 기준값.
+        - `rsi_condition`: (String) "overbought" 또는 "oversold".
+        - `threshold_percent`: (Number) 거래량 증가율 기준.
+
+    ## 출력 형식 (가장 중요)
+    - **반드시 JSON 형식으로만 응답해야 합니다.**
+    - **설명이나 추가 텍스트 없이 JSON 객체만 출력하세요.**
+
+    ## 이제 실제 질문을 분석하세요
+    **질문**: {user_query}
+    **분석 결과**:
+    """
+    
+    try:
+        llm = get_clova_llm()
+        response = llm.invoke([HumanMessage(content=intent_extraction_prompt)])
+        response_content = response.content
+        
+        print(f"🔍 LLM 응답 원본: {response_content}")
+
+        # LLM 응답에서 JSON 부분 추출 (더 유연한 패턴 사용)
+        json_match = re.search(r'\{[\s\S]*\}', response_content, re.DOTALL)
+        if not json_match:
+            print("❌ JSON 패턴 매칭 실패, 다른 방식으로 시도합니다.")
+            # 백틱으로 감싸진 JSON 시도
+            json_match = re.search(r'```json\s*(\{[\s\S]*?\})\s*```', response_content, re.DOTALL)
+            if json_match:
+                json_str = json_match.group(1)
+            else:
+                raise ValueError("LLM 응답에서 JSON 객체를 찾을 수 없습니다.")
+        else:
+            json_str = json_match.group()
+            
+        print(f"🔍 추출된 JSON: {json_str}")
+
+        parsed_info = json.loads(json_str)
+        
+        intent = parsed_info.get("intent", "general_question")
+        entities = parsed_info.get("entities", {})
+
+        # RSI 파라미터 추출 (entities 직접 또는 parameters 객체에서)
+        rsi_threshold = entities.get("rsi_threshold") or entities.get("parameters", {}).get("rsi_threshold")
+        rsi_condition = entities.get("rsi_condition") or entities.get("parameters", {}).get("rsi_condition")
+        threshold_percent = entities.get("threshold_percent") or entities.get("parameters", {}).get("threshold_percent")
+        
+        return {
+            "intent": intent,
+            "company_name": entities.get("company_name", "없음"),
+            "ticker": entities.get("ticker", "없음"),
+            "market": entities.get("market", "KRX"),
+            "price_type": entities.get("price_type", "close"),
+            "rsi_threshold": rsi_threshold,
+            "rsi_condition": rsi_condition,
+            "threshold_percent": threshold_percent,
+        }
+        
+    except (json.JSONDecodeError, ValueError, KeyError) as e:
+        print(f"❌ LLM 응답 파싱 실패: {e}. 일반 질문으로 처리합니다.")
+        return {
+            "intent": "general_question",
+            "company_name": "없음",
+            "ticker": "없음",
+            "market": "KRX",
+            "price_type": "close",
+            "rsi_threshold": None,
+            "rsi_condition": None,
+            "threshold_percent": None,
+        }
+
+
+def analyze_intent_node(state: AgentState) -> AgentState:
     """
     사용자의 질문(query)을 분석하여 의도(intent)와 필요한 정보(stock_name, date 등)를 파악합니다.
     더욱 안정적인 날짜 처리를 위해 정규표현식과 키워드를 먼저 확인합니다.
@@ -48,7 +153,7 @@ def analyze_intent_node(state):
 
     # 1. 정규 표현식으로 YYYY-MM-DD 형식의 날짜를 먼저 찾습니다. (가장 우선순위)
     # -----------------------------------------------------------------
-    date_pattern = r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b"
+    date_pattern = r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})"
     match = re.search(date_pattern, user_query)
 
     if match:
@@ -73,6 +178,9 @@ def analyze_intent_node(state):
         print(f"🤖 LLM 에게 날짜 계산 요청: '{user_query}'")
         try:
             target_date = calculate_date_with_llm(user_query)
+            if target_date == "없음":
+                target_date = today.strftime('%Y-%m-%d')
+                print(f"⚠️ LLM이 날짜를 찾지 못했습니다. 오늘 날짜를 기본값으로 사용합니다: {target_date}")
         except Exception as e:
             print(f"⚠️ LLM 날짜 계산 실패 (오류: {e}). 오늘 날짜를 기본값으로 사용합니다.")
             target_date = today.strftime('%Y-%m-%d')
@@ -81,20 +189,47 @@ def analyze_intent_node(state):
     try:
         parsed_json = parse_intent_with_llm(user_query)
         intent = parsed_json.get('intent')
-        stock_name = parsed_json.get('stock_name')
-        market = parsed_json.get('market', 'KRX') # market 정보도 파싱 시도
+        company_name = parsed_json.get('company_name')
+        ticker = parsed_json.get('ticker')
+        market = parsed_json.get('market', 'KRX')
+        price_type = parsed_json.get('price_type', 'close')
+        rsi_threshold = parsed_json.get('rsi_threshold')
+        rsi_condition = parsed_json.get('rsi_condition')
+        threshold_percent = parsed_json.get('threshold_percent')
+        
+        # 상태 업데이트
+        state.update({
+            "intent": intent,
+            "company_name": company_name,
+            "ticker": ticker,
+            "date": target_date,
+            "market": market,
+            "price_type": price_type,
+            "rsi_threshold": rsi_threshold,
+            "rsi_condition": rsi_condition,
+            "threshold_percent": threshold_percent,
+            "step": "intent_analyzed",
+            "success": True
+        })
+        
     except Exception as e:
         print(f"🚨 의도 분석 실패: {e}")
-        intent = "error"
-        stock_name = None
-        market = 'KRX'
+        state.update({
+            "intent": "general_question",
+            "company_name": "없음",
+            "ticker": "없음",
+            "date": target_date,
+            "market": "KRX",
+            "price_type": "close",
+            "rsi_threshold": None,
+            "rsi_condition": None,
+            "threshold_percent": None,
+            "step": "intent_analysis_failed",
+            "success": False,
+            "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"
+        })
 
-    return {
-        "intent": intent,
-        "stock_name": stock_name,
-        "date": target_date,
-        "market": market
-    }
+    return state
 
 
 # def analyze_intent_node(state: AgentState) -> AgentState:

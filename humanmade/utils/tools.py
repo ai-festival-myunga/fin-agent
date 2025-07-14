@@ -2,6 +2,9 @@ import yfinance as yf
 from typing import Optional, Tuple
 import pandas as pd
 import FinanceDataReader as fdr
+from datetime import timedelta
+import pandas_ta as ta
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ----------------------------단순 조회----------------------------
 
@@ -151,8 +154,6 @@ def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: O
 
 # 위의 filter 함수들을 사용해 조건 검색
 def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwargs) -> Optional[list[str]]:
-    
-    
     """ 조건에 맞는 주식들 조회 """
     
     target_date = pd.to_datetime(date)
@@ -182,3 +183,76 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
         raise ValueError(f"지원하지 않는 price_type 입니다: {price_type}")
     
 # ----------------------------시그널 감지----------------------------
+
+def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str = "KRX") -> Optional[Tuple[list[str]]]:
+    """ FinanceDataReader 사용해서 RSI 조회 """
+
+    # 종목 리스트 가져오기
+    all_stocks = fdr.StockListing(market)
+
+    # 날짜 설정
+    end_date = pd.to_datetime(date)
+    start_date = end_date - timedelta(days=28)
+
+    # 병렬로 종목 데이터 수집
+    def fetch_stock_rsi(code, name):
+        try:
+            # FinanceDataReader로 데이터 가져오기
+            df = fdr.DataReader(code, start_date, end_date)
+
+            if len(df) < 14:
+                return None
+
+            # RSI 계산
+            df['RSI'] = ta.rsi(df['Close'], length=16)
+
+            # 목표 날짜의 RSI 확인
+            if end_date in df.index and not pd.isna(df.loc[end_date, 'RSI']):
+                rsi_value = df.loc[end_date, 'RSI']
+
+                # 조건 체크
+                if (condition == "overbought" and rsi_value >= threshold) or \
+                   (condition == "oversold" and rsi_value <= threshold):
+                    return {
+                        'name': name,
+                        'code': code,
+                        'rsi': rsi_value,
+                        'close': df.loc[end_date, 'Close']
+                    }
+            return None
+
+        except Exception as e:
+            return None
+
+    # 병렬 처리
+    results = []
+    batch_size = 100  # 한 번에 처리할 종목 수
+
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        # 배치로 나누어 처리 (메모리 관리)
+        for i in range(0, len(all_stocks), batch_size):
+            batch = all_stocks.iloc[i:i+batch_size]
+
+            futures = {
+                executor.submit(fetch_stock_rsi, row['Code'], row['Name']): row['Code']
+                for _, row in batch.iterrows()
+            }
+
+            for future in as_completed(futures):
+                result = future.result()
+                if result:
+                    results.append(result)
+
+    # 결과 정렬
+    if condition == "overbought":
+        results.sort(key=lambda x: x['rsi'], reverse=True)
+    else:
+        results.sort(key=lambda x: x['rsi'])
+
+    # 결과 포맷팅
+    if not results:
+        return None
+
+    formatted_results = [f"{r['name']}(RSI:{r['rsi']:.1f})" for r in results]
+
+    return formatted_results

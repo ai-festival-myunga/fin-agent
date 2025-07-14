@@ -55,7 +55,7 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     # 응답 생성 끝나면 workflow 종료
     workflow.add_edge("generate_response", END)
     
-    return workflow.comile()
+    return workflow.compile()
 
 # ----------------------------에이전트 실행 함수----------------------------
 

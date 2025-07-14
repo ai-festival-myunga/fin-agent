@@ -2,9 +2,16 @@ import yfinance as yf
 from typing import Optional, Tuple
 import pandas as pd
 import FinanceDataReader as fdr
-from datetime import timedelta
+from datetime import timedelta, datetime
 import pandas_ta as ta
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def get_n_business_days_ago(n):
+    """ 오늘로부터 n 영업일 전을 계산 """
+    today = datetime.today()
+    business_days = pd.bdate_range(end=today, periods=n + 1)
+    target_date = business_days[0]
+    return target_date.strftime('%Y-%m-%d')
 
 # ----------------------------단순 조회----------------------------
 

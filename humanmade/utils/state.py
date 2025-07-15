@@ -1,0 +1,48 @@
+from  typing import TypedDict, Optional, List
+
+class AgentState(TypedDict):
+    """ 에이전트 상태 관리 """
+    
+    # 입력
+    user_query: str
+    
+    # 의도 분석 결과
+    intent: str
+    company_name: str
+    ticker: str
+    date: str
+    market: str # "KRX", "KOSPI", "KOSDAQ", "KONEX"
+    threshold_percent: Optional[float] # 거래량 증가율 기준
+    price_type: str # "open", "close", "volume", "all" 중 하나
+    
+    # 상세 조건들
+    condition_type: str # "price_range", "change_rate", "volume_absolute", "rsi", "bollinger" ...
+    price_min: Optional[float] # 가격 범위 검색용 e.g. "5만원 이상 종목 찾아줘"
+    price_max: Optional[float]
+    change_rate_min: Optional[float] # 등락율 조건
+    change_rate_max: Optional[float]
+    volume_absolute_min: Optional[int] # 거래량 범위 검색용 e.g. "거래량 "100만 주 이상 종목은?"
+    volume_absolute_max: Optional[int]
+    rsi_threshold: Optional[float] # RSI 임계값
+    rsi_condition: Optional[str] # "overbrougt" (과매수), "oversold" (과매도)
+    
+    # 데이터 조회 결과
+    stock_price: Optional[float]
+    open_price: Optional[float] # 시가
+    close_price: Optional[float] # 종가
+    high_price: Optional[float] # 고가
+    low_price: Optional[float] # 저가
+    volume: Optional[int] # 거래량
+    volume_top_stocks: Optional[List[str]] # 거래량 상위 종목들
+    volume_change_stocks: Optional[List[str]] # 거래량 변화 종목들
+    stock_dat: Optional[dict] # 상세 주가 정보 (OHLCV + 지표)
+    filtered_stocks: Optional[List[str]] # 조건 만족 종목들
+    market_stats: Optional[dict]  # 시장 통계 정보 e.g. "오늘 시장 어때?" 정보들
+    error_message: Optional[str]
+    
+    # 최종 응답
+    final_answer: str
+    
+    # 메타데이터
+    step: str
+    success: bool

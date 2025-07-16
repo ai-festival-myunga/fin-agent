@@ -103,6 +103,45 @@ def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> O
         return down_count
 
 
+def top_n_by_change_rate(df: pd.DataFrame, n: int, direction: str = "rising") -> List[Tuple[str, float]]:
+    """ 해당일 상승률/하락률률 topN """
+    # 사용할 컬럼명 고정
+    ratio_col = "ChangesRatio" if "ChangesRatio" in df.columns else "ChagesRatio"
+
+    # 숫자형으로 변환 후 NaN 제거
+    df = df.copy()
+    df[ratio_col] = pd.to_numeric(df[ratio_col], errors="coerce")
+    df = df.dropna(subset=[ratio_col])
+
+    # 정렬: 상승은 내림, 하락은 오름
+    ascending = (direction == "falling")
+    df_sorted = df.sort_values(ratio_col, ascending=ascending)
+
+    # 상위 n개, 튜플 리스트 반환
+    top = df_sorted.head(n)
+    return list(zip(top["Name"], top[ratio_col].round(2)))
+
+
+
+def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
+    """ 전체 시장 거래대금 합계"""
+    # 1) 날짜 체크
+    target = pd.to_datetime(date)
+    if target > pd.Timestamp.today():
+        return None
+
+    # 2) 메타정보 로드
+    df = fdr.StockListing(market, date)
+    if df.empty or "Amount" not in df.columns:
+        return 0.0
+
+    # 3) Amount 컬럼 숫자형 변환 & 합계
+    amounts = pd.to_numeric(df["Amount"], errors="coerce").fillna(0)
+    total_amount = float(amounts.sum())
+
+    return total_amount
+
+
 '''
 TODO:
 - 2025-06-23에 상승한 종목은 몇 개인가?

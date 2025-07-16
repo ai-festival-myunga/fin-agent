@@ -5,6 +5,7 @@ import FinanceDataReader as fdr
 from datetime import timedelta, datetime
 import pandas_ta as ta
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pandas.tseries.offsets import BDay
 
 def get_n_business_days_ago(n):
     """ 오늘로부터 n 영업일 전을 계산 """
@@ -14,6 +15,7 @@ def get_n_business_days_ago(n):
     return target_date.strftime('%Y-%m-%d')
 
 # ----------------------------단순 조회----------------------------
+
 
 def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, float, float, int]]:
     """ 지정된 티커와 날짜의 주식 시가, 종가, 거래량 가져옴 """
@@ -263,3 +265,53 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
     formatted_results = [f"{r['name']}(RSI:{r['rsi']:.1f})" for r in results]
 
     return formatted_results
+
+def get_one_moving_average(ticker: str, date: str, period: int) -> Optional[float]:
+    """
+    단일 종목 이동평균을 조회합니다.
+    yfinance의 end 날짜 특성 및 날짜 비교 문제를 수정한 버전입니다.
+    """
+    try:
+        period = int(period)
+        target_date = pd.to_datetime(date)
+        # 시간을 제외한 '오늘 날짜'와 비교하기 위해 정규화합니다.
+        today = pd.to_datetime(pd.Timestamp.now().date())
+        
+        stocks = yf.Ticker(ticker)
+
+        if target_date > today:
+            print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
+            hist = stocks.history(period=f"{period + 10}d")
+        else:
+            # 1. 넉넉하게 시작일 계산
+            start_date = target_date - BDay(period + 10)
+            
+            # 2. end 날짜가 포함되도록 하루를 더해줍니다.
+            end_date_for_api = target_date + timedelta(days=1)
+            
+            hist = stocks.history(start=start_date, end=end_date_for_api)
+
+        if hist.empty or len(hist) < period:
+            print(f"Warning: 이동평균 계산에 데이터가 부족합니다. (필요: {period}일, 조회: {len(hist)}일)")
+            return None
+
+        # 3. 가장 최근 'period' 만큼의 데이터를 사용합니다.
+        recent_hist = hist.tail(period)
+        moving_average = recent_hist['Close'].sum() / period
+        
+        return moving_average
+        
+    except Exception as e:
+        print(f"오류 발생: {e}")
+        return None
+
+'''
+TODO:
+- 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
+- 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘
+- 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘
+- 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
+- 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
+- 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
+- 
+'''

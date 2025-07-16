@@ -74,6 +74,35 @@ def get_top_volume_stocks(date: str, top_n: int = 20, market: str = "KRX") -> Op
         print(f"거래량 조회 오류 발생: {e}")
         return None
 
+
+def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> Optional[int]:
+    '''해당일 상승장/하락장 카운트'''
+    df = fdr.StockListing(market, date)
+    changes = pd.to_numeric(df["Changes"])
+    up_count   = int((changes > 0).sum())
+    down_count = int((changes < 0).sum())
+    
+    # 1) 날짜 파싱 & 미래 날짜 체크
+    target = pd.to_datetime(date)
+    if target > pd.Timestamp.today():
+        # 미래 날짜는 None을 반환해서 호출 측에서 처리하도록
+        return None
+
+    # 2) 변경율 데이터 로드
+    df: pd.DataFrame = fdr.StockListing(market, date)
+    changes: pd.Series = pd.to_numeric(df["Changes"], errors="coerce")
+
+    # 3) 상승/하락 카운트
+    up_count: int   = int((changes > 0).sum())
+    down_count: int = int((changes < 0).sum())
+
+    # 4) 조건에 맞게 반환
+    if condition == "rising":
+        return up_count
+    else:
+        return down_count
+
+
 '''
 TODO:
 - 2025-06-23에 상승한 종목은 몇 개인가?

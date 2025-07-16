@@ -78,7 +78,7 @@ if __name__ == "__main__":
     print("주식 정보 AGENT")
     print("=" * 50)
     
-    user_question = input(f"무엇이 궁금하신가요?\n>")
+    user_question = input(f"무엇이 궁금하신가요?\n> ")
     
     print(f"\n[질문] {user_question}")
     print("-" * 30)

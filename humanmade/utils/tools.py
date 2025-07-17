@@ -305,6 +305,63 @@ def get_one_moving_average(ticker: str, date: str, period: int) -> Optional[floa
         print(f"오류 발생: {e}")
         return None
 
+def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', threshold: float = 0.1):
+    """ 이동평균선 돌파를 확인하는 함수 """
+
+    period = int(period)
+    target_date = pd.to_datetime(date)
+    start_date = target_date - timedelta(days=period*2)
+
+    # 종목 로딩
+    stock_df = fdr.StockListing(market)
+    stock_df = stock_df[stock_df['Market'].notna()]
+    tickers = stock_df[['Code', 'Name'].to_dict('records')]
+
+    results = []
+
+    for stock in tqdm(tickers, desc="전체 종목 분석 중"):
+        ticker = stock['Code']
+        name = stock['Name']
+
+        try:
+            # 각 종목별로 과거 시세 가져오기
+            stock_data = fdr.DataReader(ticker, start_date, target_date)
+
+            # 데이터가 이동평균 기간보다 짧으면 분석 X
+            if len(stock_data) < period:
+                continue
+
+            # 이동평균 계산
+            stock_data[f'MA{period}'] = stock_data['Close'].rolling(window=period).mean()
+            # 지수 이동평균 (최근 값에 가중치 부여)
+            # stock_data[f'MA{period}'] = stock_data['Close'].ewm(span=period).mean()
+
+            if not stock_data.empty and target_date in stock_data.index:
+                row = stock_data.loc[target_date]
+                close_price = row['Close']
+                ma_price = row[f'MA{period}']
+
+                # 이동평균 값이 유효하고, 종가가 이평을 threshold 이상으로 돌파한지 확인
+                if pd.notna(ma_price) and close_price > ma_price * (1 + threshold):
+                    # 이동평균선 넘은 비율
+                    pct_above_ma = ((close_price - ma_price) / ma_price) * 100
+
+                    results.append({
+                        'name': name,
+                        'code': ticker,
+                        'pct_above_ma': round(pct_above_ma, 2)
+                    })
+                    
+        except Exception as e:
+            # 특정 종목 실패하면 건너뛰고 진행
+            print(f"종목 분석 실패 - 코드: {ticker}, 이름: {name}, 오류: {e}")
+            continue
+
+    # 돌파율 높은 순으로 정렬
+    results = sorted(results, key=lambda x: x['pct_above_ma'], reverse=True)
+    
+    return results
+
 '''
 TODO:
 - 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
@@ -313,5 +370,4 @@ TODO:
 - 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
 - 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
 - 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
-- 
 '''

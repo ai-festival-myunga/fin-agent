@@ -305,7 +305,7 @@ def get_one_moving_average(ticker: str, date: str, period: int) -> Optional[floa
         print(f"오류 발생: {e}")
         return None
 
-def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', threshold: float = 0.1):
+def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', threshold: float = 0.1) -> list[dict]:
     """ 이동평균선 돌파를 확인하는 함수 """
 
     period = int(period)

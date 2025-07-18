@@ -362,12 +362,116 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
     
     return results
 
+def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, std_dev: int = 2, market: str = 'KRX', threshold: float = 0) -> list[dict]:
+    """
+    볼린저 밴드 상단/하단 터치 종목을 찾는 함수
+    
+    Args:
+        date: 조회 날짜
+        band_type: 'upper' 또는 'lower'
+        period: 이동평균 기간 (기본 20일)
+        std_dev: 표준편차 배수 (기본 2)
+        market: 시장 (기본 KRX)
+        threshold: 터치 판단 기준 (0.98 = 밴드의 98% 이상 도달시 터치로 판단)
+    
+    Returns:
+        터치한 종목 리스트
+    """
+    
+    target_date = pd.to_datetime(date)
+    start_date = target_date - timedelta(days=period*2)
+
+    # 종목 리스트 가져오기
+    stock_df = fdr.StockListing(market)
+    stock_df = stock_df[stock_df['Market'].notna()]
+    tickers = stock_df[['Code', 'Name']].to_dict('records')
+
+    results = []
+    
+    def check_bollinger_touch(stock):
+        ticker = stock['Code']
+        name = stock['Name']
+
+        try:
+            # 주가 데이터 가져오기
+            df = fdr.DataReader(ticker, start_date, target_date)
+            
+            if len(df) < period:
+                return None
+            
+            # 볼린저 밴드 계산
+            df['MA'] = df['Close'].rolling(window=period).mean()
+            df['STD'] = df['Close'].rolling(window=period).std()
+            df['Upper'] = df['MA'] + (std_dev * df['STD'])
+            df['Lower'] = df['MA'] - (std_dev * df['STD'])
+            
+            if target_date not in df.index:
+                return None
+            
+            row = df.loc[target_date]
+            close_price = row['Close']
+
+            if band_type == 'upper':
+                band_value = row['Upper']
+                if pd.notna(band_value) and close_price >= band_value * threshold:
+                    touch_ratio = (close_price / band_value) * 100
+                    return {
+                        'name': name,
+                        'code': ticker,
+                        'close': close_price,
+                        'band_value': band_value,
+                        'touch_ratio': round(touch_ratio, 2)
+                    }
+                else: # lower
+                    band_value = row['Lower']
+                    if pd.notna(band_value) and close_price <= band_value / threshold:
+                        touch_ratio = (close_price / band_value) * 100
+                        return {
+                            'name': name,
+                            'code': ticker,
+                            'close': close_price,
+                            'band_value': band_value,
+                            'touch_ratio': round(touch_ratio, 2)
+                        }
+        except Exception as e:
+            print(f"종목 분석 실패 - {name}({ticker}): {e}")           
+            return None
+        
+    # 병렬 처리로 속도 개선
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        batch_size = 100
+        for i in range(0, len(tickers), batch_size):
+            batch_size = tickers[i:i+batch_size]
+            
+            futures = [executor.submit(check_bollinger_touch, stock) for stock in batch_size]
+            
+            for future in as_completed(futures):
+                result = future.result()
+                if result:
+                    results.append(result)
+                    
+    # 터치 비율로 정렬
+    if band_type == 'upper':
+        results.sort(key=lambda x: x['touch_ratio'], reverse=True)
+    else:
+        results.sort(key=lambda x: x['touch_ratio'])
+    
+    # 결과 포맷팅
+    formatted_results = []
+    for r in results:
+        band_name = "상단" if band_type == 'upper' else "하단"
+        formatted_results.append(
+            f"{r['name']}(종가:{r['close']:,}원, {band_name}:{r['band_value']:,.0f}원, 비율:{r['touch_ratio']}%)"
+        )
+    
+    return formatted_results
+
 '''
 TODO:
-- 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
-- 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘
-- 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘
-- 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
-- 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
-- 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
+- [ ] 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
+- [ ] 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘
+- [ ] 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘
+- [X] 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
+- [ ] 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
+- [ ] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
 '''

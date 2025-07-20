@@ -25,6 +25,8 @@ class AgentState(TypedDict):
     volume_absolute_max: Optional[int]
     rsi_threshold: Optional[float] # RSI 임계값
     rsi_condition: Optional[str] # "overbrougt" (과매수), "oversold" (과매도)
+    period: Optional[int]
+    band_type: Optional[str] # "upper", "lower"
     
     # 데이터 조회 결과
     stock_price: Optional[float]
@@ -38,6 +40,8 @@ class AgentState(TypedDict):
     stock_dat: Optional[dict] # 상세 주가 정보 (OHLCV + 지표)
     filtered_stocks: Optional[List[str]] # 조건 만족 종목들
     market_stats: Optional[dict]  # 시장 통계 정보 e.g. "오늘 시장 어때?" 정보들
+    ma_break_stocks: Optional[List[str]]
+    bollinger_touch_stocks: Optional[List[str]]
     error_message: Optional[str]
     
     # 최종 응답

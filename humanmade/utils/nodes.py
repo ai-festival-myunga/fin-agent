@@ -99,6 +99,29 @@ def get_moving_average_break_node(state: AgentState) -> AgentState:
         })
     return state
 
+def get_bollinger_band_touch_node(state:AgentState) -> AgentState:
+    """ 볼린저밴드 터치 종목을 조회하는 노드 """
+    date = state["date"]
+    band_type = state.get("band_type", "upper")
+    period = state.get("period", 20)
+    market = state.get("market", "KRX")
+    
+    results = tools.get_bollinger_band_touch(date, band_type=band_type, period=period, market=market)
+    
+    if results is not None:
+        state.update({
+            "bollinger_touch_stocks": results,
+            "success": True,
+            "step": "bollinger_touch_stocks_retrieved"
+        })
+    else:
+        state.update({
+            "error_message": "볼린저밴드 터치 종목 조회에 실패했습니다",
+            "success": False,
+            "step": "bollinger_touch_stocks_failed"
+        })
+    return state
+
 # ----------------------------응답 생성 노드----------------------------
 
 def generate_response_node(state: AgentState) -> AgentState:

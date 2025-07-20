@@ -369,7 +369,7 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
     
     return results
 
-def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, std_dev: int = 2, market: str = 'KRX', threshold: float = 1.0) -> list[str]:
+def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, market: str = 'KRX', threshold: float = 1.0, std_dev: int = 2) -> list[str]:
     """
     볼린저 밴드 상단/하단 터치 종목을 찾는 함수
 

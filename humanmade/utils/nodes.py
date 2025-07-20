@@ -77,6 +77,28 @@ def get_rsi_stocks_node(state: AgentState) -> AgentState:
         
     return state
 
+def get_moving_average_break_node(state: AgentState) -> AgentState:
+    """ 이동평균선 돌파 종목을 조회하는 노드 """
+    date = state["date"]
+    period = state.get("period", 20) # 기본값 20
+    market = state.get("market", "KRX")
+    
+    results = tools.get_moving_average_break(date, period=period, market=market)
+    
+    if results is not None:
+        state.update({
+            "ma_break_stocks": results,
+            "success": True,
+            "step": "ma_break_stocks_retrieved"
+        })
+    else:
+        state.update({
+            "error_message": "이동평균선 돌파 종목 조회에 실패했습니다",
+            "success": False,
+            "step": "ma_break_stocks_failed"
+        })
+    return state
+
 # ----------------------------응답 생성 노드----------------------------
 
 def generate_response_node(state: AgentState) -> AgentState:

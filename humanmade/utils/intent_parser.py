@@ -64,6 +64,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `get_top_volume_stocks`: 특정일의 거래량 상위 종목을 물어볼 때
     - `get_volume_change_stocks`: 전일 대비 거래량 급증 종목을 물어볼 때
     - `get_rsi_stocks`: RSI 지표(과매수/과매도)에 따른 종목을 찾을 때
+    - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때
+    - `get_bollinger_band_touch`: 볼린저 밴드 상단/하단 터치 종목을 물어볼 때
     - `general_question`: 위 의도에 해당하지 않거나 분석이 불가능한 모든 일반 질문
 
     ## 추출할 '핵심 정보(entities)' 필드 설명
@@ -75,6 +77,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
         - `rsi_threshold`: (Number) RSI 기준값.
         - `rsi_condition`: (String) "overbought" 또는 "oversold".
         - `threshold_percent`: (Number) 거래량 증가율 기준.
+        - `period`: (Number) 이동평균선 또는 볼린저밴드 기간. 언급 없으면 20.
+        - `band_type`: (String) `get_bollinger_band_touch` 의도일 때만 사용. "upper" 또는 "lower". 언급 없으면 "upper".
+        - `threshold`: (Number) 돌파 또는 터치 기준값.
 
     ## 출력 형식 (가장 중요)
     - **반드시 JSON 형식으로만 응답해야 합니다.**

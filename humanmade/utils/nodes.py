@@ -158,13 +158,27 @@ def generate_response_node(state: AgentState) -> AgentState:
                           f"거래량: {state['volume']:,}주")
 
     elif intent == "get_top_volume_stocks":
-        top_5 = state['volume_top_stocks'][:5]
-        final_answer = ', '.join(top_5)
+        top_20 = state['volume_top_stocks'][:20]
+        final_answer = ', '.join(top_20)
 
     elif intent == "get_rsi_stocks":
         if state['filtered_stocks']:
-            top_5 = state['filtered_stocks'][:5]
-            final_answer = ', '.join(top_5)
+            top_20 = state['filtered_stocks'][:20]
+            final_answer = ', '.join(top_20)
+        else:
+            final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    elif intent == "get_moving_average_break":
+        if state.get("ma_break_stocks"):
+            top_20 = state['ma_break_stocks'][:20]
+            final_answer = ', '.join(top_20)
+        else:
+            final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    elif intent == "get_bollinger_band_touch":
+        if state.get("bollinger_touch_stocks"):
+            top_20 = state['bollinger_touch_stocks'][:20]
+            final_answer = ', '.join(top_20)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     

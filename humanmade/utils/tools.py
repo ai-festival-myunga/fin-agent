@@ -362,108 +362,100 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
     
     return results
 
-def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, std_dev: int = 2, market: str = 'KRX', threshold: float = 0) -> list[dict]:
+def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, std_dev: int = 2, market: str = 'KRX', threshold: float = 1.0) -> list[str]:
     """
     볼린저 밴드 상단/하단 터치 종목을 찾는 함수
-    
+
     Args:
         date: 조회 날짜
         band_type: 'upper' 또는 'lower'
         period: 이동평균 기간 (기본 20일)
         std_dev: 표준편차 배수 (기본 2)
         market: 시장 (기본 KRX)
-        threshold: 터치 판단 기준 (0.98 = 밴드의 98% 이상 도달시 터치로 판단)
-    
+        threshold: 터치 판단 기준. 1.0 = 정확한 터치. 
+                   0.98 (상단) = 상단 밴드의 98% 이상 도달 시.
+                   0.98 (하단) = 하단 밴드의 102% 이내 도달 시.
     Returns:
-        터치한 종목 리스트
+        터치한 종목 리스트 (포맷팅된 문자열)
     """
-    
-    target_date = pd.to_datetime(date)
-    start_date = target_date - timedelta(days=period*2)
 
-    # 종목 리스트 가져오기
+    # threshold가 0이나 음수인 경우의 예외 처리
+    if threshold <= 0:
+        raise ValueError("threshold는 0보다 커야 합니다.")
+
+    target_date = pd.to_datetime(date)
+    start_date = target_date - timedelta(days=period * 2)
+
     stock_df = fdr.StockListing(market)
     stock_df = stock_df[stock_df['Market'].notna()]
     tickers = stock_df[['Code', 'Name']].to_dict('records')
 
     results = []
-    
+
     def check_bollinger_touch(stock):
         ticker = stock['Code']
         name = stock['Name']
 
         try:
-            # 주가 데이터 가져오기
             df = fdr.DataReader(ticker, start_date, target_date)
-            
-            if len(df) < period:
+            if len(df) < period or target_date not in df.index:
                 return None
-            
-            # 볼린저 밴드 계산
+
             df['MA'] = df['Close'].rolling(window=period).mean()
             df['STD'] = df['Close'].rolling(window=period).std()
             df['Upper'] = df['MA'] + (std_dev * df['STD'])
             df['Lower'] = df['MA'] - (std_dev * df['STD'])
-            
-            if target_date not in df.index:
-                return None
-            
+
             row = df.loc[target_date]
             close_price = row['Close']
 
+            result_data = None
             if band_type == 'upper':
                 band_value = row['Upper']
+                # close_price가 band_value의 threshold 배수보다 크거나 같을 때
                 if pd.notna(band_value) and close_price >= band_value * threshold:
                     touch_ratio = (close_price / band_value) * 100
-                    return {
-                        'name': name,
-                        'code': ticker,
-                        'close': close_price,
-                        'band_value': band_value,
-                        'touch_ratio': round(touch_ratio, 2)
-                    }
-                else: # lower
-                    band_value = row['Lower']
-                    if pd.notna(band_value) and close_price <= band_value / threshold:
-                        touch_ratio = (close_price / band_value) * 100
-                        return {
-                            'name': name,
-                            'code': ticker,
-                            'close': close_price,
-                            'band_value': band_value,
-                            'touch_ratio': round(touch_ratio, 2)
-                        }
+                    result_data = {'band_value': band_value, 'touch_ratio': touch_ratio}
+            else: # lower
+                band_value = row['Lower']
+                lower_threshold = 1 + (1 - threshold)
+                if pd.notna(band_value) and band_value > 0 and close_price <= band_value * lower_threshold:
+                    touch_ratio = (close_price / band_value) * 100
+                    result_data = {'band_value': band_value, 'touch_ratio': touch_ratio}
+            
+            if result_data:
+                return {
+                    'name': name,
+                    'code': ticker,
+                    'close': close_price,
+                    'band_value': result_data['band_value'],
+                    'touch_ratio': round(result_data['touch_ratio'], 2)
+                }
+                
         except Exception as e:
-            print(f"종목 분석 실패 - {name}({ticker}): {e}")           
+            # print(f"종목 분석 실패 - {name}({ticker}): {e}") 
             return None
-        
-    # 병렬 처리로 속도 개선
+        return None
+
     with ThreadPoolExecutor(max_workers=20) as executor:
-        batch_size = 100
-        for i in range(0, len(tickers), batch_size):
-            batch_size = tickers[i:i+batch_size]
-            
-            futures = [executor.submit(check_bollinger_touch, stock) for stock in batch_size]
-            
-            for future in as_completed(futures):
-                result = future.result()
-                if result:
-                    results.append(result)
-                    
-    # 터치 비율로 정렬
+        futures = [executor.submit(check_bollinger_touch, stock) for stock in tickers]
+        for future in as_completed(futures):
+            result = future.result()
+            if result:
+                results.append(result)
+
     if band_type == 'upper':
         results.sort(key=lambda x: x['touch_ratio'], reverse=True)
     else:
         results.sort(key=lambda x: x['touch_ratio'])
-    
-    # 결과 포맷팅
+
     formatted_results = []
     for r in results:
         band_name = "상단" if band_type == 'upper' else "하단"
         formatted_results.append(
             f"{r['name']}(종가:{r['close']:,}원, {band_name}:{r['band_value']:,.0f}원, 비율:{r['touch_ratio']}%)"
         )
-    
+
     return formatted_results
 
 '''

@@ -148,6 +148,50 @@ def get_volume_change_stocks_node(state: AgentState) -> AgentState:
         })
     return state
 
+def detect_moving_average_cross_node(state: AgentState) -> AgentState:
+    """ 골든크로스/데드크로스를 분석하는 노드 """
+    start_date = state.get("start_date")
+    end_date = state.get("end_date", state.get("date"))
+    ticker = state.get("ticker") if state.get("ticker") != "없음" else None
+    company_name = state.get("company_name") if state.get("company_name") != "없음" else None
+    short_period = state.get("short_period", 5)
+    long_period = state.get("long_period", 20)
+    market = state.get("market", "KRX")
+    cross_type = state.get("cross_type", "both")
+    output_format = state.get("output_format", "simple")
+    
+    if not start_date:
+        start_date = state.get("date")
+    
+    if not end_date:
+        end_date = start_date
+    
+    results = tools.detect_moving_average_cross(
+        start_date=start_date,
+        end_date=end_date,
+        ticker=ticker,
+        name=company_name,
+        short_period=short_period,
+        long_period=long_period,
+        market=market,
+        cross_type=cross_type,
+        output_format=output_format
+    )
+    
+    if results is not None:
+        state.update({
+            "cross_analysis_results": results,
+            "success": True,
+            "step": "cross_analysis_retrieved"
+        })
+    else:
+        state.update({
+            "error_message": "골든크로스/데드크로스 분석에 실패했습니다",
+            "success": False,
+            "step": "cross_analysis_failed"
+        })
+    return state
+
 # ----------------------------응답 생성 노드----------------------------
 
 def generate_response_node(state: AgentState) -> AgentState:
@@ -212,6 +256,33 @@ def generate_response_node(state: AgentState) -> AgentState:
         if state.get("volume_change_stocks"):
             top_20 = state['volume_change_stocks'][:20]
             final_answer = ', '.join(top_20)
+        else:
+            final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    elif intent == "detect_moving_average_cross":
+        results = state.get("cross_analysis_results")
+        if isinstance(results, int):
+            final_answer = f"해당 기간 동안 {results}번의 크로스가 발생했습니다."
+        elif isinstance(results, list) and results:
+            if state.get("output_format") == "detailed":
+                formatted_results = []
+                for r in results[:20]:
+                    if isinstance(r, dict):
+                        formatted_results.append(f"{r['name']}({r['cross_type']}, {r['date']}, 종가:{r['close']})")
+                    else:
+                        formatted_results.append(str(r))
+                final_answer = ', '.join(formatted_results)
+            else:
+                if isinstance(results[0], dict):
+                    names = [r['name'] for r in results[:20]]
+                    final_answer = ', '.join(names)
+                else:
+                    final_answer = ', '.join(map(str, results[:20]))
+        elif isinstance(results, dict):
+            formatted_results = []
+            for stock_name, dates in list(results.items())[:20]:
+                formatted_results.append(f"{stock_name}({len(dates)}회)")
+            final_answer = ', '.join(formatted_results)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     

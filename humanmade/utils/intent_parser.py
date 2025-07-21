@@ -66,6 +66,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `get_rsi_stocks`: RSI 지표(과매수/과매도)에 따른 종목을 찾을 때
     - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때
     - `get_bollinger_band_touch`: 볼린저 밴드 상단/하단 터치 종목을 물어볼 때
+    - `detect_moving_average_cross`: 골든크로스 또는 데드크로스 발생 종목이나 발생 횟수를 물어볼 때
     - `general_question`: 위 의도에 해당하지 않거나 분석이 불가능한 모든 일반 질문
 
     ## 추출할 '핵심 정보(entities)' 필드 설명
@@ -90,6 +91,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
         - `change_type`: (String) `get_volume_change_stocks` 의도일 때만 사용. "surge" (급등), "plunge" (급락), "both" (모두). 언급 없으면 "surge".
         - `volume_threshold`: (Number) `get_volume_change_stocks` 의도일 때만 사용. 거래량 변화 임계값. 언급 없으면 5.0.
         - `threshold`: (Number) 돌파 또는 터치 기준값.
+        - `start_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 시작 날짜 (YYYY-MM-DD).
+        - `end_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 종료 날짜 (YYYY-MM-DD).
+        - `short_period`: (Number) `detect_moving_average_cross` 의도일 때만 사용. 단기 이동평균 기간. 언급 없으면 5.
+        - `long_period`: (Number) `detect_moving_average_cross` 의도일 때만 사용. 장기 이동평균 기간. 언급 없으면 20.
+        - `cross_type`: (String) `detect_moving_average_cross` 의도일 때만 사용. "golden" (골든크로스), "dead" (데드크로스), "both" (모두). 언급 없으면 "both".
 
     ## 출력 형식 (가장 중요)
     - **반드시 JSON 형식으로만 응답해야 합니다.**
@@ -137,6 +143,12 @@ def parse_intent_with_llm(user_query: str) -> dict:
         change_type = entities.get("change_type") or entities.get("parameters", {}).get("change_type")
         volume_threshold = entities.get("volume_threshold") or entities.get("parameters", {}).get("volume_threshold")
         
+        start_date = entities.get("start_date") or entities.get("parameters", {}).get("start_date")
+        end_date = entities.get("end_date") or entities.get("parameters", {}).get("end_date")
+        short_period = entities.get("short_period") or entities.get("parameters", {}).get("short_period")
+        long_period = entities.get("long_period") or entities.get("parameters", {}).get("long_period")
+        cross_type = entities.get("cross_type") or entities.get("parameters", {}).get("cross_type")
+        
         # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
         detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
         simple_keywords = ['알려줘', '뭐야', '어떤 종목', '리스트', '목록']
@@ -163,7 +175,12 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "band_type": band_type,
             "output_format": output_format,
             "change_type": change_type,
-            "volume_threshold": volume_threshold
+            "volume_threshold": volume_threshold,
+            "start_date": start_date,
+            "end_date": end_date,
+            "short_period": short_period,
+            "long_period": long_period,
+            "cross_type": cross_type
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -178,7 +195,14 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "rsi_condition": None,
             "threshold_percent": None,
             "band_type": None,
-            "output_format": "simple"
+            "output_format": "simple",
+            "change_type": None,
+            "volume_threshold": None,
+            "start_date": None,
+            "end_date": None,
+            "short_period": None,
+            "long_period": None,
+            "cross_type": None
         }
 
 
@@ -240,6 +264,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         output_format = parsed_json.get('output_format', 'simple')
         change_type = parsed_json.get('change_type')
         volume_threshold = parsed_json.get('volume_threshold')
+        start_date = parsed_json.get('start_date')
+        end_date = parsed_json.get('end_date')
+        short_period = parsed_json.get('short_period')
+        long_period = parsed_json.get('long_period')
+        cross_type = parsed_json.get('cross_type')
         
         # 상태 업데이트
         state.update({
@@ -257,7 +286,12 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "band_type": band_type,
             "output_format": output_format,
             "change_type": change_type,
-            "volume_threshold": volume_threshold
+            "volume_threshold": volume_threshold,
+            "start_date": start_date,
+            "end_date": end_date,
+            "short_period": short_period,
+            "long_period": long_period,
+            "cross_type": cross_type
         })
         
     except Exception as e:
@@ -276,6 +310,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "output_format": "simple",
             "change_type": None,
             "volume_threshold": None,
+            "start_date": None,
+            "end_date": None,
+            "short_period": None,
+            "long_period": None,
+            "cross_type": None,
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"

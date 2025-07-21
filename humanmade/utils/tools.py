@@ -1,11 +1,12 @@
 import yfinance as yf
-from typing import Optional, Tuple
+from typing import Optional, Tuple, List, Dict, Union
 import pandas as pd
 import FinanceDataReader as fdr
 from datetime import timedelta, datetime
 import pandas_ta as ta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pandas.tseries.offsets import BDay
+from collections import defaultdict
 
 def get_n_business_days_ago(n):
     """ 오늘로부터 n 영업일 전을 계산 """
@@ -596,6 +597,171 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
             )
         return formatted_results
         
+
+def find_crosses_for_stock(
+    code: str,
+    name: str,
+    start_date: pd.Timestamp,
+    end_date: pd.Timestamp,
+    short_period: int,
+    long_period: int,
+    cross_type: str
+) -> List[Dict]:
+    """단일 종목의 골든/데드크로스를 분석하는 헬퍼 함수"""
+    try:
+        # 이동평균 계산을 위해 시작일보다 훨씬 이전부터 데이터 조회
+        fetch_start_date = start_date - timedelta(days=long_period * 2)
+        df = fdr.DataReader(code, fetch_start_date, end_date)
+
+        if len(df) < long_period:
+            return []
+
+        # 이동평균 계산
+        df[f'MA_short'] = df['Close'].rolling(window=short_period, min_periods=short_period).mean()
+        df[f'MA_long'] = df['Close'].rolling(window=long_period, min_periods=long_period).mean()
+
+        # 계산 후 생긴 NA 값 제거
+        df.dropna(subset=[f'MA_short', f'MA_long'], inplace=True)
+        if df.empty:
+            return []
+
+        # 어제(t-1)의 이동평균 값을 오늘의 행에 추가
+        df['MA_short_prev'] = df['MA_short'].shift(1)
+        df['MA_long_prev'] = df['MA_long'].shift(1)
+
+        found_crosses = []
+
+        # 크로스 조건 정의
+        is_golden = (df['MA_short'] > df['MA_long']) & (df['MA_short_prev'] < df['MA_long_prev'])
+        is_dead = (df['MA_short'] < df['MA_long']) & (df['MA_short_prev'] > df['MA_long_prev'])
+        
+        # 실제 사용자가 요청한 기간 내에서만 필터링
+        target_df = df.loc[start_date:end_date].copy()
+
+        if cross_type in ['golden', 'both']:
+            golden_crosses = target_df[is_golden.loc[target_df.index]]
+            for date, row in golden_crosses.iterrows():
+                found_crosses.append({
+                    'name': name,
+                    'code': code,
+                    'cross_type': 'Golden Cross',
+                    'date': date.strftime('%Y-%m-%d'),
+                    'close': f"{row['Close']:,}원",
+                    f'ma_{short_period}': f"{row['MA_short']:,.1f}",
+                    f'ma_{long_period}': f"{row['MA_long']:,.1f}",
+                })
+
+        if cross_type in ['dead', 'both']:
+            dead_crosses = target_df[is_dead.loc[target_df.index]]
+            for date, row in dead_crosses.iterrows():
+                found_crosses.append({
+                    'name': name,
+                    'code': code,
+                    'cross_type': 'Dead Cross',
+                    'date': date.strftime('%Y-%m-%d'),
+                    'close': f"{row['Close']:,}원",
+                    f'ma_{short_period}': f"{row['MA_short']:,.1f}",
+                    f'ma_{long_period}': f"{row['MA_long']:,.1f}",
+                })
+
+        return found_crosses
+
+    except Exception:
+        return []
+
+def detect_moving_average_cross(
+    start_date: str,
+    end_date: str,
+    ticker: Optional[str] = None,
+    name: Optional[str] = None,
+    short_period: int = 5,
+    long_period: int = 20,
+    market: str = 'KRX',
+    cross_type: str = 'both',
+    output_format: str = 'detailed'
+) -> Union[List[str], int, List[Dict], Dict[str, List[str]]]:
+    """
+    지정된 기간 동안 골든크로스 또는 데드크로스가 발생한 종목을 찾거나,
+    단일 종목에 대한 크로스 발생 횟수를 계산합니다.
+
+    Args:
+        start_date: 검색 시작 날짜 (YYYY-MM-DD)
+        end_date: 검색 종료 날짜 (YYYY-MM-DD)
+        ticker: (선택) 분석할 단일 종목의 티커 코드. 지정 시 해당 종목만 분석.
+        name: (선택) 분석할 단일 종목의 이름. ticker가 없을 경우 이름으로 검색.
+        short_period: 단기 이동평균 기간 (기본 20일)
+        long_period: 장기 이동평균 기간 (기본 60일)
+        market: 'ticker' 또는 'name'이 없을 경우 검색할 시장 (기본 KRX)
+        cross_type: 'golden', 'dead', 'both' 중 검색할 크로스 타입 (기본 'both')
+        output_format: 'count' (횟수), 'simple' (종목명:날짜리스트 딕셔너리), 'detailed' (상세정보)
+
+    Returns:
+        - 단일 종목 분석 시:
+            - output_format='count': 발생 횟수 (int)
+            - 그 외: 발생 내역 리스트 (List[Dict])
+        - 전체 시장 분석 시:
+            - output_format='simple': {종목명: [날짜1, 날짜2]} 형태의 딕셔너리
+            - 그 외: 발생 내역 리스트 (List[Dict])
+    """
+    if short_period >= long_period:
+        raise ValueError("short_period는 long_period보다 작아야 합니다.")
+
+    start_dt = pd.to_datetime(start_date)
+    end_dt = pd.to_datetime(end_date)
+
+    # --- 단일 종목 분석 ---
+    if ticker or name:
+        stock_code = ticker
+        stock_name = name
+        if not stock_code:
+            try:
+                stock_list = fdr.StockListing(market)
+                stock_info = stock_list[stock_list['Name'] == name]
+                if stock_info.empty:
+                    raise ValueError(f"'{name}'에 해당하는 종목을 찾을 수 없습니다.")
+                stock_code = stock_info.iloc[0]['Code']
+                stock_name = stock_info.iloc[0]['Name']
+            except Exception as e:
+                print(f"종목 코드 검색 오류: {e}")
+                return 0 if output_format == 'count' else []
+
+        crosses = find_crosses_for_stock(stock_code, stock_name, start_dt, end_dt, short_period, long_period, cross_type)
+
+        if output_format == 'count':
+            return len(crosses)
+        else: # simple, detailed 모두 동일하게 상세 결과 반환
+            return crosses
+
+    # --- 전체 시장 분석 ---
+    else:
+        all_stocks = fdr.StockListing(market)
+        all_stocks = all_stocks[all_stocks['Market'].isin(['KOSPI', 'KOSDAQ'])]
+        tickers = all_stocks[['Code', 'Name']].to_dict('records')
+
+        all_results = []
+        with ThreadPoolExecutor(max_workers=20) as executor:
+            future_to_stock = {
+                executor.submit(find_crosses_for_stock, stock['Code'], stock['Name'], start_dt, end_dt, short_period, long_period, cross_type): stock
+                for stock in tickers
+            }
+
+            for future in as_completed(future_to_stock):
+                try:
+                    results = future.result()
+                    if results:
+                        all_results.extend(results)
+                except Exception:
+                    pass
+
+        all_results.sort(key=lambda x: x['date'])
+
+        if output_format == 'simple':
+            result_dict = defaultdict(list)
+            for r in all_results:
+                result_dict[r['name']].append(r['date'])
+            return dict(result_dict)
+        else:
+            return all_results
 
 '''
 TODO:

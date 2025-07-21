@@ -1,4 +1,4 @@
-from  typing import TypedDict, Optional, List
+from typing import TypedDict, Optional, List
 
 class AgentState(TypedDict):
     """ 에이전트 상태 관리 """
@@ -24,7 +24,7 @@ class AgentState(TypedDict):
     volume_absolute_min: Optional[int] # 거래량 범위 검색용 e.g. "거래량 "100만 주 이상 종목은?"
     volume_absolute_max: Optional[int]
     rsi_threshold: Optional[float] # RSI 임계값
-    rsi_condition: Optional[str] # "overbrougt" (과매수), "oversold" (과매도)
+    rsi_condition: Optional[str] # "overbought" (과매수), "oversold" (과매도)
     period: Optional[int]
     band_type: Optional[str] # "upper", "lower"
     change_type: Optional[str] # "surge" (급등), "plunge" (급락), "both" (모두)
@@ -40,7 +40,7 @@ class AgentState(TypedDict):
     volume: Optional[int] # 거래량
     volume_top_stocks: Optional[List[str]] # 거래량 상위 종목들
     volume_change_stocks: Optional[List[str]] # 거래량 변화 종목들
-    stock_dat: Optional[dict] # 상세 주가 정보 (OHLCV + 지표)
+    stock_data: Optional[dict] # 상세 주가 정보 (OHLCV + 지표)
     filtered_stocks: Optional[List[str]] # 조건 만족 종목들
     market_stats: Optional[dict]  # 시장 통계 정보 e.g. "오늘 시장 어때?" 정보들
     ma_break_stocks: Optional[List[str]]
@@ -51,5 +51,5 @@ class AgentState(TypedDict):
     final_answer: str
     
     # 메타데이터
-    step: str
-    success: bool
+    step: Optional[str]
+    success: Optional[bool]

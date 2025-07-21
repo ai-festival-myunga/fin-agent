@@ -15,6 +15,60 @@ def get_n_business_days_ago(n):
     target_date = business_days[0]
     return target_date.strftime('%Y-%m-%d')
 
+# ----------------------------공통 유틸리티 함수----------------------------
+
+def validate_and_normalize_date(date: str) -> pd.Timestamp:
+    """ 날짜 검증 및 정규화 (미래 날짜 처리 포함) """
+    target_date = pd.to_datetime(date)
+    today = pd.Timestamp.now()
+    
+    if target_date > today:
+        print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
+        target_date = today
+    
+    return target_date
+
+def get_stock_listing_safe(market: str, date: Optional[str] = None) -> pd.DataFrame:
+    """ 안전한 종목 리스트 조회 (에러 처리 포함) """
+    try:
+        if date:
+            stocks_df = fdr.StockListing(market, date)
+        else:
+            stocks_df = fdr.StockListing(market)
+        
+        if stocks_df.empty:
+            print(f"Warning: {market} 시장의 종목 리스트가 비어있습니다.")
+            return pd.DataFrame()
+        
+        # Market 컬럼이 있는 경우만 필터링
+        if 'Market' in stocks_df.columns:
+            stocks_df = stocks_df[stocks_df['Market'].notna()]
+        
+        return stocks_df
+    except Exception as e:
+        print(f"종목 리스트 조회 실패: {e}")
+        return pd.DataFrame()
+
+def execute_parallel_analysis(analysis_function, data_list: List, max_workers: int = 20) -> List:
+    """ 병렬 분석 실행 공통 패턴 """
+    results = []
+    
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_to_data = {
+            executor.submit(analysis_function, data): data for data in data_list
+        }
+        
+        for future in as_completed(future_to_data):
+            try:
+                result = future.result()
+                if result:
+                    results.append(result)
+            except Exception as e:
+                print(f"병렬 분석 중 오류 발생: {e}")
+                continue
+    
+    return results
+
 # ----------------------------단순 조회----------------------------
 
 
@@ -22,19 +76,18 @@ def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, flo
     """ 지정된 티커와 날짜의 주식 시가, 종가, 거래량 가져옴 """
     
     try:
-        target_date = pd.to_datetime(date)
+        # 공통 유틸리티 함수 사용
+        target_date = validate_and_normalize_date(date)
         today = pd.Timestamp.now()
             
         # yfinance 조회
         stocks_df = yf.Ticker(ticker)
         
-        if target_date > today:
-            # 미래 날짜인 경우 가장 최근 거래일 사용
-            print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
-            target_date = today
+        if target_date >= today:
+            # 최신 또는 미래 날짜인 경우
             hist = stocks_df.history(period="5d")
         else:
-            # 오늘 또는 과거 조회
+            # 과거 조회
             hist = stocks_df.history(start=date, end=(target_date + pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
             
         # 주말, 공휴일 이라서 비어있다면, 최근 5일
@@ -56,15 +109,9 @@ def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, flo
 def get_top_volume_stocks(date: str, top_n: int = 20, market: str = "KRX") -> Optional[list[str]]:
     """ 거래량 상위 종목 조회 """
     try:
-        target_date = pd.to_datetime(date)
-        today = pd.Timestamp.now()
-
-        if target_date > today:
-            # 미래 날짜인 경우 가장 최근 거래일 사용
-            print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
-            target_date = today
-
-        stocks_df = fdr.StockListing(market, target_date.strftime('%Y-%m-%d'))
+        # 공통 유틸리티 함수 사용
+        target_date = validate_and_normalize_date(date)
+        stocks_df = get_stock_listing_safe(market, target_date.strftime('%Y-%m-%d'))
         
         if stocks_df.empty:
             return []
@@ -165,6 +212,7 @@ def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: O
 # 위의 filter 함수들을 사용해 조건 검색
 def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwargs) -> Optional[list[str]]:
     """ 조건에 맞는 주식들 조회 """
+    # TODO: validate_and_normalize_date(), get_stock_listing_safe() 공통 함수 사용으로 리팩토링 필요
     
     target_date = pd.to_datetime(date)
     today = pd.Timestamp.now()
@@ -182,7 +230,7 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
         'low': filter_by_low_price,
         'close': filter_by_close_price,
         'volume': filter_by_volume,
-        'chage_rate': filter_by_change_rate
+        'change_rate': filter_by_change_rate
     }
     
     filter_function = filter_map.get(price_type)
@@ -196,6 +244,8 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
 
 def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str = "KRX") -> Optional[Tuple[list[str]]]:
     """ FinanceDataReader 사용해서 RSI 조회 """
+    # TODO: get_stock_listing_safe(), execute_parallel_analysis() 공통 함수 사용으로 리팩토링 필요
+    # TODO: validate_and_normalize_date() 사용 필요
 
     # 종목 리스트 가져오기
     all_stocks = fdr.StockListing(market)

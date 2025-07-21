@@ -27,6 +27,9 @@ class AgentState(TypedDict):
     rsi_condition: Optional[str] # "overbrougt" (과매수), "oversold" (과매도)
     period: Optional[int]
     band_type: Optional[str] # "upper", "lower"
+    change_type: Optional[str] # "surge" (급등), "plunge" (급락), "both" (모두)
+    volume_threshold: Optional[float] # 거래량 변화 임계값
+    output_format: Optional[str] # "simple" (간단), "detailed" (자세한 정보)
     
     # 데이터 조회 결과
     stock_price: Optional[float]

@@ -76,16 +76,19 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `output_format`: (String) 사용자가 원하는 출력 형태를 판단.
         - "simple": 종목 이름만 반환 (예: "삼성전자, LG전자, 현대차")
         - "detailed": 상세 정보 포함 반환 (예: "삼성전자(종가:70,000원, 상단:68,000원, 비율:102.9%)")
-        - 판단 기준:
-          * simple: "알려줘", "뭐야", "어떤 종목", "리스트", "목록" 등 단순 요청
-          * detailed: "자세히", "정확한", "얼마나", "비율", "가격", "수치", "정보" 등 상세 정보 요구
-        - 명시적 언급 없으면 "simple".
+        - 판단 기준 (우선순위 순):
+          1. **강제 simple**: "알려줘", "뭐야", "어떤 종목", "리스트", "목록" → 무조건 "simple" (다른 키워드 무시)
+          2. **강제 detailed**: "자세히", "상세히", "정확한 정보", "구체적으로" → "detailed"
+          3. 애매한 경우: 기본값 "simple"
+        - 중요: 수치나 조건이 포함되어도 "알려줘" 등이 있으면 반드시 "simple"
     - `parameters`: (Object) 추가 조건이 있을 경우 사용. 없으면 빈 객체(`{{}}`).
         - `rsi_threshold`: (Number) RSI 기준값.
         - `rsi_condition`: (String) "overbought" 또는 "oversold".
         - `threshold_percent`: (Number) 거래량 증가율 기준.
         - `period`: (Number) 이동평균선 또는 볼린저밴드 기간. 언급 없으면 20.
         - `band_type`: (String) `get_bollinger_band_touch` 의도일 때만 사용. "upper" 또는 "lower". 언급 없으면 "upper".
+        - `change_type`: (String) `get_volume_change_stocks` 의도일 때만 사용. "surge" (급등), "plunge" (급락), "both" (모두). 언급 없으면 "surge".
+        - `volume_threshold`: (Number) `get_volume_change_stocks` 의도일 때만 사용. 거래량 변화 임계값. 언급 없으면 5.0.
         - `threshold`: (Number) 돌파 또는 터치 기준값.
 
     ## 출력 형식 (가장 중요)
@@ -131,6 +134,22 @@ def parse_intent_with_llm(user_query: str) -> dict:
         
         band_type = entities.get("band_type") or entities.get("parameters", {}).get("band_type")
         output_format = entities.get("output_format") or entities.get("parameters", {}).get("output_format")
+        change_type = entities.get("change_type") or entities.get("parameters", {}).get("change_type")
+        volume_threshold = entities.get("volume_threshold") or entities.get("parameters", {}).get("volume_threshold")
+        
+        # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
+        detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
+        simple_keywords = ['알려줘', '뭐야', '어떤 종목', '리스트', '목록']
+        
+        # 1. detailed 키워드가 있으면 무조건 detailed
+        if any(keyword in user_query for keyword in detailed_keywords):
+            output_format = 'detailed'
+        # 2. detailed 없고 simple 키워드만 있으면 simple
+        elif any(keyword in user_query for keyword in simple_keywords):
+            output_format = 'simple'
+        # 3. 둘 다 없거나 LLM 파싱 실패시 기본값 simple
+        else:
+            output_format = 'simple'
         
         return {
             "intent": intent,
@@ -142,7 +161,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "rsi_condition": rsi_condition,
             "threshold_percent": threshold_percent,
             "band_type": band_type,
-            "output_format": output_format
+            "output_format": output_format,
+            "change_type": change_type,
+            "volume_threshold": volume_threshold
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -217,6 +238,8 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         threshold_percent = parsed_json.get('threshold_percent')
         band_type = parsed_json.get('band_type')
         output_format = parsed_json.get('output_format', 'simple')
+        change_type = parsed_json.get('change_type')
+        volume_threshold = parsed_json.get('volume_threshold')
         
         # 상태 업데이트
         state.update({
@@ -232,7 +255,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "step": "intent_analyzed",
             "success": True,
             "band_type": band_type,
-            "output_format": output_format
+            "output_format": output_format,
+            "change_type": change_type,
+            "volume_threshold": volume_threshold
         })
         
     except Exception as e:
@@ -249,6 +274,8 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "threshold_percent": None,
             "band_type": None,
             "output_format": "simple",
+            "change_type": None,
+            "volume_threshold": None,
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"

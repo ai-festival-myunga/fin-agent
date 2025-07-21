@@ -468,6 +468,135 @@ def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 
             )
         return formatted_results
 
+def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'surge', threshold: float = 5.0, market: str = 'KRX', output_format: str = 'simple') -> list[str]:
+    """
+    특정 날짜에 거래량이 N일 평균 대비 급등 또는 급락한 종목을 찾는 함수
+    
+    Args:
+        date: 조회 날짜 (YYYY-MM-DD 형식)
+        period: 평균 거래량 계산 기간 (기본 20일)
+        change_type: 'surge' (급등), 'plunge' (급락), 'both' (모두)
+        threshold: 변화 판단 기준
+                  - surge: 배수 (예: 5.0 = 500% = 5배)
+                  - plunge: 비율 (예: 0.2 = 20% = 1/5)
+        market: 시장 (기본 KRX)
+        output_format: 'simple' (종목명만) 또는 'detailed' (상세 정보 포함)
+    
+    Returns:
+        조건 충족 종목 리스트 (simple: 종목명만, detailed: 포맷팅된 문자열)
+    """
+
+    if threshold > 100:
+        threshold /= 100
+
+    # 입력값 확인
+    if change_type not in ['surge', 'plunge', 'both']:
+        return None
+    
+    target_date = pd.to_datetime(date)
+    start_date = target_date - timedelta(days=period*2)
+    
+    # 전체 종목 리스트 가져오기
+    stock_df = fdr.StockListing(market)
+    stock_df = stock_df[stock_df['Market'].notna()]
+    tickers = stock_df[['Code', 'Name']].to_dict('records')
+
+    results = []
+    
+    def analyzed_volume_change(stock):
+        """ 개별 종목의 거래량 변화 분석 """
+        ticker = stock['Code']
+        name = stock['Name']
+
+        try:
+            # 종목별 과거 데이터 가져오기
+            stock_data = fdr.DataReader(ticker, start_date, target_date)
+
+            # 데이터 충분하지 않으면 분석 X
+            if len(stock_data) < period + 1:
+                return None
+            
+            # target_date가 데이터에 있는지 확인
+            if target_date not in stock_data.index:
+                return None
+            
+            # target_date의 거래량
+            target_volume = stock_data.loc[target_date, 'Volume']
+
+            # period 일 간의 평균 거래량 계산
+            date_idx = stock_data.index.get_loc(target_date)
+            if date_idx < period:
+                return None
+            
+            previous_data = stock_data.iloc[date_idx - period:date_idx]
+            avg_volume = previous_data['Volume'].mean()
+
+            # 평균 거래량이 0이거나 매우 작으면 그만
+            if avg_volume < 1:
+                return None
+            
+            # 변화 비율 계산
+            change_ratio = target_volume / avg_volume
+            
+            # 조건 확인
+            is_surge = change_type in ['surge', 'both'] and change_ratio >= threshold
+            is_plunge = change_type in ['plunge', 'both'] and change_ratio <= threshold
+            
+            if is_surge or is_plunge:
+                if  is_surge:
+                    change_label = 'surge'
+                    change_desc = '급등'
+                else:
+                    change_label = 'plunge'
+                    change_desc = '급락'
+
+                return {
+                    'name': name,
+                    'code': ticker,
+                    'change_type': change_label,
+                    'change_desc': change_desc,
+                    'target_volume': int(target_volume),
+                    'avg_volume': int(avg_volume),
+                    'change_ratio': round(change_ratio, 2),
+                    'change_percent': round((change_ratio - 1) * 100, 1)
+                }
+                
+        except Exception as e:
+            return None
+        
+        return None
+    
+    # 병렬 처리
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        futures = [executor.submit(analyzed_volume_change, stock) for stock in tickers]
+        
+        for future in as_completed(futures):
+            result = future.result()
+            if result:
+                results.append(result)
+                
+    if change_type == 'surge':
+        results.sort(key=lambda x: x['change_ratio'], reverse=True)
+    elif change_type == 'plunge':
+        results.sort(key=lambda x: x['change_ratio'])
+    else: # both
+        surge_results = [r for r in results if r['change_type'] == 'surge']
+        plunge_results = [r for r in results if r['change_type'] == 'plunge']
+        surge_results.sort(key=lambda x: x['change_ratio'], reverse=True)
+        plunge_results.sort(key=lambda x: x['change_ratio'])
+        results = surge_results + plunge_results
+    
+    if output_format == 'simple':
+        return [r['name'] for r in results]
+    else:  # detailed
+        formatted_results = []
+        for r in results:
+            formatted_results.append(
+                f"{r['name']}({r['change_desc']}: {r['target_volume']:,}주 → {r['avg_volume']:,}주, 변화율:{r['change_ratio']}배, {r['change_percent']:+.1f}%)"
+            )
+        return formatted_results
+        
+
 '''
 TODO:
 - [ ] 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
@@ -476,4 +605,5 @@ TODO:
 - [X] 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
 - [ ] 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
 - [ ] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
+- [ ] 2025-02-10부터 2025-03-12까지 데드크로스가 발생한 종목을 알려줘
 '''

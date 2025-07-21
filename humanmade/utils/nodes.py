@@ -123,6 +123,31 @@ def get_bollinger_band_touch_node(state:AgentState) -> AgentState:
         })
     return state
 
+def get_volume_change_stocks_node(state: AgentState) -> AgentState:
+    """ 거래량 변화 종목을 조회하는 노드 """
+    date = state["date"]
+    period = state.get("period", 20)
+    change_type = state.get("change_type", "surge")
+    threshold = state.get("volume_threshold", 5.0)
+    market = state.get("market", "KRX")
+    output_format = state.get("output_format", "simple")
+    
+    results = tools.get_volume_change_stocks(date, period=period, change_type=change_type, threshold=threshold, market=market, output_format=output_format)
+    
+    if results is not None:
+        state.update({
+            "volume_change_stocks": results,
+            "success": True,
+            "step": "volume_change_stocks_retrieved"
+        })
+    else:
+        state.update({
+            "error_message": "거래량 변화 종목 조회에 실패했습니다",
+            "success": False,
+            "step": "volume_change_stocks_failed"
+        })
+    return state
+
 # ----------------------------응답 생성 노드----------------------------
 
 def generate_response_node(state: AgentState) -> AgentState:
@@ -179,6 +204,13 @@ def generate_response_node(state: AgentState) -> AgentState:
     elif intent == "get_bollinger_band_touch":
         if state.get("bollinger_touch_stocks"):
             top_20 = state['bollinger_touch_stocks'][:20]
+            final_answer = ', '.join(top_20)
+        else:
+            final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    elif intent == "get_volume_change_stocks":
+        if state.get("volume_change_stocks"):
+            top_20 = state['volume_change_stocks'][:20]
             final_answer = ', '.join(top_20)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."

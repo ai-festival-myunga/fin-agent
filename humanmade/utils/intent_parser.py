@@ -73,6 +73,13 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `ticker`: (String) 주식 티커. 없으면 "없음".
     - `market`: (String) "KOSPI", "KOSDAQ", "KRX" 중 하나. 명시적 언급 없으면 "KRX".
     - `price_type`: (String) `get_stock_price` 의도일 때만 사용. "open", "high", "low", "close", "volume", "change_rate" 중 하나. 언급 없으면 "close".
+    - `output_format`: (String) 사용자가 원하는 출력 형태를 판단.
+        - "simple": 종목 이름만 반환 (예: "삼성전자, LG전자, 현대차")
+        - "detailed": 상세 정보 포함 반환 (예: "삼성전자(종가:70,000원, 상단:68,000원, 비율:102.9%)")
+        - 판단 기준:
+          * simple: "알려줘", "뭐야", "어떤 종목", "리스트", "목록" 등 단순 요청
+          * detailed: "자세히", "정확한", "얼마나", "비율", "가격", "수치", "정보" 등 상세 정보 요구
+        - 명시적 언급 없으면 "simple".
     - `parameters`: (Object) 추가 조건이 있을 경우 사용. 없으면 빈 객체(`{{}}`).
         - `rsi_threshold`: (Number) RSI 기준값.
         - `rsi_condition`: (String) "overbought" 또는 "oversold".
@@ -122,6 +129,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
         rsi_condition = entities.get("rsi_condition") or entities.get("parameters", {}).get("rsi_condition")
         threshold_percent = entities.get("threshold_percent") or entities.get("parameters", {}).get("threshold_percent")
         
+        band_type = entities.get("band_type") or entities.get("parameters", {}).get("band_type")
+        output_format = entities.get("output_format") or entities.get("parameters", {}).get("output_format")
+        
         return {
             "intent": intent,
             "company_name": entities.get("company_name", "없음"),
@@ -131,6 +141,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "rsi_threshold": rsi_threshold,
             "rsi_condition": rsi_condition,
             "threshold_percent": threshold_percent,
+            "band_type": band_type,
+            "output_format": output_format
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -144,6 +156,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "rsi_threshold": None,
             "rsi_condition": None,
             "threshold_percent": None,
+            "band_type": None,
+            "output_format": "simple"
         }
 
 
@@ -201,6 +215,8 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         rsi_threshold = parsed_json.get('rsi_threshold')
         rsi_condition = parsed_json.get('rsi_condition')
         threshold_percent = parsed_json.get('threshold_percent')
+        band_type = parsed_json.get('band_type')
+        output_format = parsed_json.get('output_format', 'simple')
         
         # 상태 업데이트
         state.update({
@@ -214,7 +230,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "rsi_condition": rsi_condition,
             "threshold_percent": threshold_percent,
             "step": "intent_analyzed",
-            "success": True
+            "success": True,
+            "band_type": band_type,
+            "output_format": output_format
         })
         
     except Exception as e:
@@ -229,6 +247,8 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "rsi_threshold": None,
             "rsi_condition": None,
             "threshold_percent": None,
+            "band_type": None,
+            "output_format": "simple",
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"

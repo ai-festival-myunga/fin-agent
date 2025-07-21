@@ -105,8 +105,9 @@ def get_bollinger_band_touch_node(state:AgentState) -> AgentState:
     band_type = state.get("band_type", "upper")
     period = state.get("period", 20)
     market = state.get("market", "KRX")
+    output_format = state.get("output_format", "simple")
     
-    results = tools.get_bollinger_band_touch(date, band_type=band_type, period=period, market=market)
+    results = tools.get_bollinger_band_touch(date, band_type=band_type, period=period, market=market, output_format=output_format)
     
     if results is not None:
         state.update({

@@ -369,7 +369,7 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
     
     return results
 
-def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, market: str = 'KRX', threshold: float = 1.0, std_dev: int = 2) -> list[str]:
+def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 20, market: str = 'KRX', threshold: float = 1.0, std_dev: int = 2, output_format: str = 'simple') -> list[str]:
     """
     볼린저 밴드 상단/하단 터치 종목을 찾는 함수
 
@@ -382,8 +382,9 @@ def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 
         threshold: 터치 판단 기준. 1.0 = 정확한 터치. 
                    0.98 (상단) = 상단 밴드의 98% 이상 도달 시.
                    0.98 (하단) = 하단 밴드의 102% 이내 도달 시.
+        output_format: 'simple' (종목명만) 또는 'detailed' (상세 정보 포함)
     Returns:
-        터치한 종목 리스트 (포맷팅된 문자열)
+        터치한 종목 리스트 (simple: 종목명만, detailed: 포맷팅된 문자열)
     """
 
     # threshold가 0이나 음수인 경우의 예외 처리
@@ -456,14 +457,16 @@ def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 
     else:
         results.sort(key=lambda x: x['touch_ratio'])
 
-    formatted_results = []
-    for r in results:
-        band_name = "상단" if band_type == 'upper' else "하단"
-        formatted_results.append(
-            f"{r['name']}(종가:{r['close']:,}원, {band_name}:{r['band_value']:,.0f}원, 비율:{r['touch_ratio']}%)"
-        )
-
-    return formatted_results
+    if output_format == 'simple':
+        return [r['name'] for r in results]
+    else:  # detailed
+        formatted_results = []
+        for r in results:
+            band_name = "상단" if band_type == 'upper' else "하단"
+            formatted_results.append(
+                f"{r['name']}(종가:{r['close']:,}원, {band_name}:{r['band_value']:,.0f}원, 비율:{r['touch_ratio']}%)"
+            )
+        return formatted_results
 
 '''
 TODO:

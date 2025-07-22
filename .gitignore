@@ -1,3 +1,4 @@
 .env
 .Ds_Store
 temp/
+__pycache__/

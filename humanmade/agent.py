@@ -18,6 +18,11 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     workflow.add_node("get_stock_price", nodes.get_stock_price_node)
     workflow.add_node("get_top_volume_stocks", nodes.get_top_volume_stocks_node)
     workflow.add_node("get_rsi_stocks", nodes.get_rsi_stocks_node)
+    workflow.add_node("get_moving_average_break", nodes.get_moving_average_break_node)
+    workflow.add_node("get_bollinger_band_touch", nodes.get_bollinger_band_touch_node)
+    workflow.add_node("get_volume_change_stocks", nodes.get_volume_change_stocks_node)
+    workflow.add_node("detect_moving_average_cross", nodes.detect_moving_average_cross_node)
+    
     workflow.add_node("generate_response", nodes.generate_response_node)
 
     # ------------------- 엣지 추가 -------------------
@@ -33,6 +38,15 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
             return "get_top_volume_stocks"
         elif intent == "get_rsi_stocks":
             return "get_rsi_stocks"
+        elif intent == "get_moving_average_break":
+            return "get_moving_average_break"
+        elif intent == "get_bollinger_band_touch":
+            return "get_bollinger_band_touch"
+        elif intent == "get_volume_change_stocks":
+            return "get_volume_change_stocks"
+        elif intent == "detect_moving_average_cross":
+            return "detect_moving_average_cross"
+        
         else:
             return "generate_response"
         
@@ -43,6 +57,11 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
             "get_stock_price": "get_stock_price",
             "get_top_volume_stocks": "get_top_volume_stocks",
             "get_rsi_stocks": "get_rsi_stocks",
+            "get_moving_average_break": "get_moving_average_break",
+            "get_bollinger_band_touch": "get_bollinger_band_touch",
+            "get_volume_change_stocks": "get_volume_change_stocks",
+            "detect_moving_average_cross": "detect_moving_average_cross",
+            
             "generate_response": "generate_response"
         }
     )
@@ -51,6 +70,10 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     workflow.add_edge("get_stock_price", "generate_response")
     workflow.add_edge("get_top_volume_stocks", "generate_response")
     workflow.add_edge("get_rsi_stocks", "generate_response")
+    workflow.add_edge("get_moving_average_break", "generate_response")
+    workflow.add_edge("get_bollinger_band_touch", "generate_response")
+    workflow.add_edge("get_volume_change_stocks", "generate_response")
+    workflow.add_edge("detect_moving_average_cross", "generate_response")
     
     # 응답 생성 끝나면 workflow 종료
     workflow.add_edge("generate_response", END)
@@ -78,7 +101,7 @@ if __name__ == "__main__":
     print("주식 정보 AGENT")
     print("=" * 50)
     
-    user_question = input(f"무엇이 궁금하신가요?\n>")
+    user_question = input(f"무엇이 궁금하신가요?\n> ")
     
     print(f"\n[질문] {user_question}")
     print("-" * 30)

@@ -8,6 +8,34 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pandas.tseries.offsets import BDay
 from collections import defaultdict
 
+"""
+## TODO
+### 단순 조회
+- [X] 2025-06-23에 상승한 종목은 몇 개인가? -> [count_stocks_changes]
+- [X] 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는? -> [top_n_by_change_rate] (코스피로 묶어야함)
+- [ ] 2024-07-15 KOSPI 지수는?
+- [X] 2024-07-30 KOSPI 시장에서 상승한 종목 수는? -> [count_stocks_changes]
+- [X] 2024-12-04 전체 시장 거래대금은? -> [get_total_trading_amount]
+- [ ] 2025-02-15 KOSPI 시장에서 가장 비싼 종목은? 
+
+### 조건 검색
+- [ ] 2025-05-14에 거래량이 전날대비 300% 이상 증가한 종목을 모두 보여줘
+- [ ] 2024-08-30에 등락률이 +5% 이상이면서 거래량이 전날대비 300% 이상 증가한 종목을 모두 보여줘
+- [X] 2024-11-22에 거래량이 2000만주 이상인 종목을 모두 보여줘 -> [get_satisfied_stocks]
+- [X] 2024-09-09에 등락률이 -10% 이하인 종목을 모두 보여줘 -> [get_satisfied_stocks]
+- [X] 2025-06-25에 KOSPI 시장에서 등락률이 +10% 이상인 종목을 모두 보여줘 -> [get_satisfied_stocks]
+- [X] 2025-05-16에 종가가 10만원 이상 20만원 이하인 종목을 모두 보여줘 -> [get_satisfied_stocks]
+
+### 시그널 감지
+- [X] 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘 -> [get_volume_change_stocks]
+- [X] 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘 -> [detect_moving_average_cross]
+- [X] 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘 -> [get_bollinger_band_touch]
+- [X] 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘 -> [get_moving_average_break]
+- [X] 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어? -> [detect_moving_average_cross]
+- [X] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어? -> [detect_moving_average_cross]
+- [X] 2025-02-10부터 2025-03-12까지 데드크로스가 발생한 종목을 알려줘 -> [detect_moving_average_cross]
+"""
+
 def get_n_business_days_ago(n):
     """ 오늘로부터 n 영업일 전을 계산 """
     today = datetime.today()
@@ -71,7 +99,6 @@ def execute_parallel_analysis(analysis_function, data_list: List, max_workers: i
 
 # ----------------------------단순 조회----------------------------
 
-
 def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, float, float, int]]:
     """ 지정된 티커와 날짜의 주식 시가, 종가, 거래량 가져옴 """
     
@@ -124,7 +151,6 @@ def get_top_volume_stocks(date: str, top_n: int = 20, market: str = "KRX") -> Op
         print(f"거래량 조회 오류 발생: {e}")
         return None
 
-
 def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> Optional[int]:
     '''해당일 상승장/하락장 카운트'''
     df = fdr.StockListing(market, date)
@@ -152,7 +178,6 @@ def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> O
     else:
         return down_count
 
-
 def top_n_by_change_rate(df: pd.DataFrame, n: int, direction: str = "rising") -> List[Tuple[str, float]]:
     """ 해당일 상승률/하락률률 topN """
     # 사용할 컬럼명 고정
@@ -171,8 +196,6 @@ def top_n_by_change_rate(df: pd.DataFrame, n: int, direction: str = "rising") ->
     top = df_sorted.head(n)
     return list(zip(top["Name"], top[ratio_col].round(2)))
 
-
-
 def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
     """ 전체 시장 거래대금 합계"""
     # 1) 날짜 체크
@@ -190,17 +213,6 @@ def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
     total_amount = float(amounts.sum())
 
     return total_amount
-
-
-'''
-TODO:
-- 2025-06-23에 상승한 종목은 몇 개인가?
-- 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는?
-- 2024-07-15 KOSPI 지수는?
-- 2024-07-30 KOSPI 시장에서 상승한 종목 수는?
-- 2024-12-04 전체 시장 거래대금은?
-- 2025-02-15 KOSPI 시장에서 가장 비싼 종목은?
-'''
 
 # ----------------------------조건 검색----------------------------
 
@@ -715,7 +727,6 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
             )
         return formatted_results
         
-
 def find_crosses_for_stock(
     code: str,
     name: str,
@@ -880,14 +891,3 @@ def detect_moving_average_cross(
             return dict(result_dict)
         else:
             return all_results
-
-'''
-TODO:
-- [ ] 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
-- [ ] 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘
-- [ ] 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘
-- [X] 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
-- [ ] 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
-- [ ] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
-- [ ] 2025-02-10부터 2025-03-12까지 데드크로스가 발생한 종목을 알려줘
-'''

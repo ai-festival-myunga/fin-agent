@@ -2,3 +2,4 @@
 .Ds_Store
 temp/
 __pycache__/
+old_code/

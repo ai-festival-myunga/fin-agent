@@ -16,11 +16,11 @@ my-app/
 
 ## 기능 완성 현황
 ### 단순 조회
-- [X] 2025-06-23에 상승한 종목은 몇 개인가? -> [count_stocks_changes]
+- [X] `구현필요` 2025-06-23에 상승한 종목은 몇 개인가? -> [count_stocks_changes]
 - [X] 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는? -> [top_n_by_change_rate] (코스피로 묶어야함)
 - [ ] 2024-07-15 KOSPI 지수는?
-- [X] 2024-07-30 KOSPI 시장에서 상승한 종목 수는? -> [count_stocks_changes]
-- [X] 2024-12-04 전체 시장 거래대금은? -> [get_total_trading_amount]
+- [X] `구현필요` 2024-07-30 KOSPI 시장에서 상승한 종목 수는? -> [count_stocks_changes]
+- [X] `구현필요` 2024-12-04 전체 시장 거래대금은? -> [get_total_trading_amount]
 - [ ] 2025-02-15 KOSPI 시장에서 가장 비싼 종목은? 
 
 ### 조건 검색

@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.state import CompiledStateGraph
-
+import json
 from .utils.state import AgentState
 from .utils import nodes, intent_parser
 
@@ -92,6 +92,49 @@ def run_stock_agent(user_query: str) -> str:
     final_state = stock_agent_app.invoke(initial_state)
     
     return final_state.get("final_answer", "오류가 발생하여 답변을 생성하지 못했습니다.")
+
+# ----------------------------Cloud Functions 핸들러----------------------------
+def handler(event, context):
+    """
+    API Gateway로부터의 요청을 처리하는 핸들러 함수.
+    """
+    # Cloud Functions 환경에서는 .env 파일 대신 환경 변수를 직접 사용합니다.
+    # load_dotenv() # 이 줄은 더 이상 필요 없습니다.
+    
+    try:
+        # API Gateway를 통해 전달된 body는 JSON 문자열 형태일 수 있습니다.
+        if isinstance(event, str):
+            body = json.loads(event)
+        else:
+            body = event
+
+        user_query = body.get('query')
+
+        if not user_query:
+            return {
+                'statusCode': 400,
+                'body': json.dumps({'error': 'query가 필요합니다.'})
+            }
+
+        # 에이전트 실행
+        final_answer = run_stock_agent(user_query)
+
+        # 성공 응답 반환
+        return {
+            'statusCode': 200,
+            'body': json.dumps({'response': final_answer}, ensure_ascii=False)
+        }
+
+    except Exception as e:
+        # 에러 처리
+        import traceback
+        error_message = traceback.format_exc()
+        print(error_message) # 로그에 에러 기록
+        return {
+            'statusCode': 500,
+            'body': json.dumps({'error': str(e)})
+        }
+        
 
 # ----------------------------메인 실행부----------------------------
 

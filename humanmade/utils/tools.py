@@ -1,5 +1,5 @@
 import yfinance as yf
-from typing import Optional, Tuple, List, Dict, Union
+from typing import Optional, Tuple, List, Dict, Union, Literal
 import pandas as pd
 import FinanceDataReader as fdr
 from datetime import timedelta, datetime
@@ -178,23 +178,35 @@ def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> O
     else:
         return down_count
 
-def top_n_by_change_rate(df: pd.DataFrame, n: int, direction: str = "rising") -> List[Tuple[str, float]]:
-    """ 해당일 상승률/하락률률 topN """
-    # 사용할 컬럼명 고정
-    ratio_col = "ChangesRatio" if "ChangesRatio" in df.columns else "ChagesRatio"
 
-    # 숫자형으로 변환 후 NaN 제거
-    df = df.copy()
-    df[ratio_col] = pd.to_numeric(df[ratio_col], errors="coerce")
-    df = df.dropna(subset=[ratio_col])
 
-    # 정렬: 상승은 내림, 하락은 오름
-    ascending = (direction == "falling")
-    df_sorted = df.sort_values(ratio_col, ascending=ascending)
+def top_n_by_change_rate(date: str, market: str = "KRX", direction: str = "rising", top_n: int = 5) -> List[str]:
+    """가장 많이 오르거나 내린 종목명을 반환한다."""
 
-    # 상위 n개, 튜플 리스트 반환
-    top = df_sorted.head(n)
-    return list(zip(top["Name"], top[ratio_col].round(2)))
+    # 1) 상장 목록 로드 (버전별로 date 인자 지원이 다를 수 있어 예외 처리)
+    try:
+        df = fdr.StockListing(market, date=date)
+    except TypeError:        # date 파라미터 없던 구버전 대비
+        df = fdr.StockListing(market)
+        if 'Date' in df.columns:
+            df = df[df['Date'] == date]
+
+    if 'ChagesRatio' not in df.columns:
+        raise ValueError("'ChagesRatio' 컬럼을 찾을 수 없습니다. FDR 버전을 확인하세요.")
+
+    # 2) direction 값에 따라 정렬
+    direction = direction.lower()
+    if direction == "rising":
+        df_sorted = df.sort_values("ChagesRatio", ascending=False)
+    elif direction == "falling":
+        df_sorted = df.sort_values("ChagesRatio", ascending=True)
+    else:
+        raise ValueError("direction은 'rising' 또는 'falling'만 가능합니다.")
+
+    # 3) top_n개 종목명만 반환
+    return df_sorted.head(top_n)["Name"].tolist()
+
+
 
 def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
     """ 전체 시장 거래대금 합계"""

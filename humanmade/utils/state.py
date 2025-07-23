@@ -71,6 +71,10 @@ class AgentState(TypedDict):
     extreme_stock_name: Optional[str]  # 극값 종목명
     extreme_stock_value: Optional[float]  # 극값
     
+    # Phase 3 추가 필드들 - 복합 조건
+    criteria_list: Optional[List[dict]]  # 복합 조건 리스트
+    multiple_criteria_stocks: Optional[List[str]]  # 복합 조건 만족 종목들
+    
     # 최종 응답
     final_answer: str
     

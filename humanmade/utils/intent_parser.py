@@ -2,6 +2,7 @@ import os
 import re
 import json
 from datetime import datetime, timedelta
+from typing import Optional
 import pandas as pd
 from langchain_naver import ChatClovaX
 from langchain_core.messages import HumanMessage
@@ -62,6 +63,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
     ## 추출할 '의도(intent)' 종류
     - `get_stock_count`: 특정 조건을 만족하는 종목의 개수를 물어볼 때 ("몇 개", "몇개", "개수", "수", "n개")
     - `get_market_index`: 시장 지수(KOSPI, KOSDAQ 지수)를 물어볼 때 ("KOSPI 지수", "코스피 지수", "KOSDAQ 지수", "코스닥 지수")
+    - `get_market_trading_amount`: 전체 시장의 거래대금 합계를 물어볼 때 ("거래대금", "전체 거래대금", "시장 거래대금")
+    - `get_extreme_stock`: "가장 비싼", "가장 싼", "최고가", "최저가" 등 극값 종목을 물어볼 때
+    - `get_stocks_by_multiple_criteria`: 여러 조건을 동시에 만족하는 종목을 찾을 때 ("이면서", "그리고", "동시에", "모두 만족")
     - `get_stock_price`: 특정 종목의 시가, 종가, 고가, 저가, 등락률, 거래량 등 개별 가격 정보를 물어볼 때
     - `get_top_volume_stocks`: 특정일의 거래량 상위 종목을 물어볼 때
     - `get_volume_change_stocks`: 전일 대비 거래량 급증 종목을 물어볼 때
@@ -71,7 +75,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
       - "하락한" → criteria_price_type: "change_rate", max_val: 0  
       - "거래량이 N 이상" → criteria_price_type: "volume", min_val: N
     - `get_rsi_stocks`: RSI 지표(과매수/과매도)에 따른 종목을 찾을 때
-    - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때
+    - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때 (키워드: "이동평균보다", "이평보다", "평균보다", "MA보다")
     - `get_bollinger_band_touch`: 볼린저 밴드 상단/하단 터치 종목을 물어볼 때
     - `detect_moving_average_cross`: 골든크로스 또는 데드크로스 발생 종목이나 발생 횟수를 물어볼 때
     - `general_question`: 위 의도에 해당하지 않거나 분석이 불가능한 모든 일반 질문
@@ -84,6 +88,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `count_requested`: (Boolean) 개수를 요청하는지 여부. "몇 개", "몇개", "개수", "수", "n개" 키워드 포함 시 true
     - `specific_count`: (Number) 특정 개수 요청 시 해당 숫자 (예: "5개" → 5, "10개" → 10)
     - `index_type`: (String) "KOSPI" 또는 "KOSDAQ" 지수 요청 시 사용
+    - `extreme_type`: (String) "highest" (가장 높은) 또는 "lowest" (가장 낮은). "비싼/최고가" → "highest", "싼/최저가" → "lowest"
+    - `extreme_criteria`: (String) 극값 기준 ("price", "volume", "change_rate" 등)
+    - `criteria_list`: (Array) 복합 조건 리스트. 예: [{"type": "change_rate", "min_val": 5}, {"type": "volume_change", "threshold": 300}]
     - `output_format`: (String) 사용자가 원하는 출력 형태를 판단.
         - "simple": 종목 이름만 반환 (예: "삼성전자, LG전자, 현대차")
         - "detailed": 상세 정보 포함 반환 (예: "삼성전자(종가:70,000원, 상단:68,000원, 비율:102.9%)")
@@ -124,6 +131,31 @@ def parse_intent_with_llm(user_query: str) -> dict:
     **분석 결과**:
     """
     
+    # Phase 3: gem.md 키워드 우선순위 로직 추가
+    def determine_intent_by_keywords(user_query: str) -> Optional[str]:
+        """키워드 기반 의도 사전 판단"""
+        # 높은 우선순위 키워드들
+        if any(keyword in user_query for keyword in ['이동평균보다', '이평보다', '평균보다', 'MA보다']):
+            return "get_moving_average_break"
+        elif any(keyword in user_query for keyword in ['골든크로스', '데드크로스', '크로스']):
+            return "detect_moving_average_cross"
+        elif any(keyword in user_query for keyword in ['볼린저', '밴드']):
+            return "get_bollinger_band_touch"
+        elif any(keyword in user_query for keyword in ['RSI', '과매수', '과매도']):
+            return "get_rsi_stocks"
+        elif any(keyword in user_query for keyword in ['거래대금', '전체 거래대금', '시장 거래대금']):
+            return "get_market_trading_amount"
+        elif any(keyword in user_query for keyword in ['가장 비싼', '가장 싼', '최고가', '최저가', '가장 높은', '가장 낮은']):
+            return "get_extreme_stock"
+        elif any(keyword in user_query for keyword in ['이면서', '그리고', '동시에', '모두 만족']) and ('이상' in user_query or '이하' in user_query):
+            return "get_stocks_by_multiple_criteria"
+        return None
+
+    # 키워드 기반 사전 판단 시도
+    keyword_intent = determine_intent_by_keywords(user_query)
+    if keyword_intent:
+        print(f"🎯 키워드 기반 의도 판단: {keyword_intent}")
+
     try:
         llm = get_clova_llm()
         response = llm.invoke([HumanMessage(content=intent_extraction_prompt)])
@@ -175,6 +207,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
         count_requested = entities.get("count_requested") or entities.get("parameters", {}).get("count_requested")
         specific_count = entities.get("specific_count") or entities.get("parameters", {}).get("specific_count")
         index_type = entities.get("index_type") or entities.get("parameters", {}).get("index_type")
+        
+        # Phase 3 새로운 필드들 추출
+        extreme_type = entities.get("extreme_type") or entities.get("parameters", {}).get("extreme_type")
+        extreme_criteria = entities.get("extreme_criteria") or entities.get("parameters", {}).get("extreme_criteria")
+        criteria_list = entities.get("criteria_list") or entities.get("parameters", {}).get("criteria_list")
         
         # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
         detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
@@ -236,6 +273,50 @@ def parse_intent_with_llm(user_query: str) -> dict:
                     # 기본값 설정
                     criteria_price_type = "change_rate"
         
+        # Phase 3: 키워드 우선순위 로직 적용
+        if keyword_intent:
+            intent = keyword_intent
+        
+        # Phase 3: 추가 자동 추론 로직
+        # 4. 극값 종목 키워드 기반 intent 자동 판단
+        if intent == "get_extreme_stock" or any(keyword in user_query for keyword in ['가장 비싼', '가장 싼', '최고가', '최저가']):
+            intent = "get_extreme_stock"
+            if any(keyword in user_query for keyword in ['비싼', '최고가', '높은']):
+                extreme_type = "highest"
+                extreme_criteria = "price"
+            elif any(keyword in user_query for keyword in ['싼', '최저가', '낮은']):
+                extreme_type = "lowest"
+                extreme_criteria = "price"
+            elif any(keyword in user_query for keyword in ['거래량']):
+                extreme_criteria = "volume"
+                extreme_type = "highest" if '많은' in user_query or '최대' in user_query else "lowest"
+            elif any(keyword in user_query for keyword in ['등락률', '상승률', '하락률']):
+                extreme_criteria = "change_rate"
+                extreme_type = "highest" if '상승' in user_query else "lowest"
+        
+        # 5. 복합 조건 자동 추론
+        if intent == "get_stocks_by_multiple_criteria" or any(keyword in user_query for keyword in ['이면서', '그리고', '동시에']):
+            if ('이상' in user_query or '이하' in user_query) and len(re.findall(r'[0-9]+', user_query)) >= 2:
+                intent = "get_stocks_by_multiple_criteria"
+                # 간단한 복합 조건 파싱 (예: "등락률 5% 이상이면서 거래량 300% 이상")
+                criteria_list = []
+                
+                # 등락률 조건 찾기
+                change_rate_match = re.search(r'등락률.*?([0-9]+(?:\.[0-9]+)?)%?\s*이상', user_query)
+                if change_rate_match:
+                    criteria_list.append({
+                        "type": "change_rate",
+                        "min_val": float(change_rate_match.group(1))
+                    })
+                
+                # 거래량 변화 조건 찾기
+                volume_change_match = re.search(r'거래량.*?([0-9]+)%?\s*이상', user_query)
+                if volume_change_match:
+                    criteria_list.append({
+                        "type": "volume_change", 
+                        "threshold": int(volume_change_match.group(1))
+                    })
+        
         return {
             "intent": intent,
             "company_name": entities.get("company_name", "없음"),
@@ -260,7 +341,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
             # Phase 1 새로운 필드들
             "count_requested": count_requested,
             "specific_count": specific_count,
-            "index_type": index_type
+            "index_type": index_type,
+            # Phase 3 새로운 필드들
+            "extreme_type": extreme_type,
+            "extreme_criteria": extreme_criteria,
+            "criteria_list": criteria_list
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -289,7 +374,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
             # Phase 1 새로운 필드들
             "count_requested": None,
             "specific_count": None,
-            "index_type": None
+            "index_type": None,
+            # Phase 3 새로운 필드들
+            "extreme_type": None,
+            "extreme_criteria": None,
+            "criteria_list": None
         }
 
 
@@ -365,6 +454,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         specific_count = parsed_json.get('specific_count')
         index_type = parsed_json.get('index_type')
         
+        # Phase 3 새로운 필드들 추출
+        extreme_type = parsed_json.get('extreme_type')
+        extreme_criteria = parsed_json.get('extreme_criteria')
+        criteria_list = parsed_json.get('criteria_list')
+        
         # 상태 업데이트
         state.update({
             "intent": intent,
@@ -393,7 +487,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             # Phase 1 새로운 필드들
             "count_requested": count_requested,
             "specific_count": specific_count,
-            "index_type": index_type
+            "index_type": index_type,
+            # Phase 3 새로운 필드들
+            "extreme_type": extreme_type,
+            "extreme_criteria": extreme_criteria,
+            "criteria_list": criteria_list
         })
         
     except Exception as e:
@@ -424,6 +522,10 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "count_requested": None,
             "specific_count": None,
             "index_type": None,
+            # Phase 3 새로운 필드들
+            "extreme_type": None,
+            "extreme_criteria": None,
+            "criteria_list": None,
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"

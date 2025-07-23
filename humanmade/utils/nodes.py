@@ -384,6 +384,133 @@ def get_market_index_node(state: AgentState) -> AgentState:
     
     return state
 
+# ----------------------------Phase 3 새로운 노드들----------------------------
+
+def get_market_trading_amount_node(state: AgentState) -> AgentState:
+    """ 전체 시장 거래대금을 조회하는 노드 """
+    date = state["date"]
+    market = state.get("market", "KRX")
+    
+    print(f"💰 {market} 시장 거래대금을 조회합니다...")
+    
+    try:
+        total_amount = tools.get_total_trading_amount(date, market)
+        
+        if total_amount is not None:
+            # 억 원 단위로 변환
+            amount_in_billion = total_amount / 100000000
+            state.update({
+                "trading_amount": total_amount,
+                "trading_amount_billion": amount_in_billion,
+                "success": True,
+                "step": "trading_amount_retrieved"
+            })
+        else:
+            state.update({
+                "error_message": f"{date} {market} 시장의 거래대금 정보를 조회할 수 없습니다.",
+                "success": False,
+                "step": "trading_amount_failed"
+            })
+    except Exception as e:
+        print(f"❌ 거래대금 조회 오류: {e}")
+        state.update({
+            "error_message": f"거래대금 조회 중 오류가 발생했습니다: {str(e)}",
+            "success": False,
+            "step": "trading_amount_error"
+        })
+    
+    return state
+
+def get_extreme_stock_node(state: AgentState) -> AgentState:
+    """ 극값 종목을 조회하는 노드 """
+    date = state["date"]
+    market = state.get("market", "KRX")
+    extreme_type = state.get("extreme_type", "highest")  
+    extreme_criteria = state.get("extreme_criteria", "price")
+    
+    print(f"🔍 {extreme_type} {extreme_criteria} 종목을 조회합니다...")
+    
+    try:
+        direction = "up" if extreme_type == "highest" else "down"
+        
+        # tools.py의 get_most_xx 함수 사용
+        result = tools.get_most_xx(date, extreme_criteria, direction, market)
+        
+        if result and len(result) == 2:
+            stock_name, stock_value = result
+            print(f"✅ 극값 종목 발견: {stock_name} ({stock_value})")
+            
+            state.update({
+                "extreme_stock_name": stock_name,
+                "extreme_stock_value": stock_value,
+                "success": True,
+                "step": "extreme_stock_retrieved"
+            })
+        else:
+            state.update({
+                "error_message": "조건을 만족하는 종목을 찾지 못했습니다.",
+                "success": False,
+                "step": "extreme_stock_failed"
+            })
+    except Exception as e:
+        print(f"❌ 극값 종목 조회 오류: {e}")
+        state.update({
+            "error_message": f"극값 종목 조회 중 오류가 발생했습니다: {str(e)}",
+            "success": False,
+            "step": "extreme_stock_error"
+        })
+    
+    return state
+
+def get_stocks_by_multiple_criteria_node(state: AgentState) -> AgentState:
+    """ 복합 조건을 만족하는 종목을 조회하는 노드 """
+    date = state["date"]
+    market = state.get("market", "KRX")
+    criteria_list = state.get("criteria_list", [])
+    
+    print(f"🔗 복합 조건 검색을 시작합니다... ({len(criteria_list)}개 조건)")
+    
+    try:
+        if not criteria_list:
+            state.update({
+                "error_message": "검색 조건이 지정되지 않았습니다.",
+                "success": False,
+                "step": "multiple_criteria_no_conditions"
+            })
+            return state
+        
+        results = tools.get_stocks_by_multiple_criteria(date, criteria_list, market)
+        
+        if results is not None:
+            if len(results) > 0:
+                print(f"✅ 복합 조건 만족 종목: {len(results)}개")
+                state.update({
+                    "multiple_criteria_stocks": results,
+                    "success": True,
+                    "step": "multiple_criteria_retrieved"
+                })
+            else:
+                state.update({
+                    "error_message": "모든 조건을 만족하는 종목이 없습니다.",
+                    "success": False,  
+                    "step": "multiple_criteria_empty"
+                })
+        else:
+            state.update({
+                "error_message": "복합 조건 검색에 실패했습니다.",
+                "success": False,
+                "step": "multiple_criteria_failed"
+            })
+    except Exception as e:
+        print(f"❌ 복합 조건 검색 오류: {e}")
+        state.update({
+            "error_message": f"복합 조건 검색 중 오류가 발생했습니다: {str(e)}",
+            "success": False,
+            "step": "multiple_criteria_error"
+        })
+    
+    return state
+
 # ----------------------------응답 생성 노드----------------------------
 
 def generate_response_node(state: AgentState) -> AgentState:
@@ -509,6 +636,42 @@ def generate_response_node(state: AgentState) -> AgentState:
         else:
             index_type = state.get("index_type", "KOSPI")
             final_answer = f"{index_type} 지수 정보를 조회할 수 없습니다."
+    
+    # Phase 3 새로운 intent들에 대한 응답 생성
+    elif intent == "get_market_trading_amount":
+        if state.get("trading_amount") is not None:
+            amount_billion = state.get("trading_amount_billion", 0)
+            final_answer = f"{amount_billion:,.1f}억원"
+        else:
+            final_answer = "거래대금 정보를 조회할 수 없습니다."
+    
+    elif intent == "get_extreme_stock":
+        if state.get("extreme_stock_name") and state.get("extreme_stock_value") is not None:
+            stock_name = state["extreme_stock_name"]
+            stock_value = state["extreme_stock_value"]
+            extreme_type = state.get("extreme_type", "highest")
+            extreme_criteria = state.get("extreme_criteria", "price")
+            
+            # 값 표시 형식 결정
+            if extreme_criteria == "price":
+                value_str = f"{stock_value:,.0f}원"
+            elif extreme_criteria == "volume":
+                value_str = f"{stock_value:,.0f}주"
+            elif extreme_criteria == "change_rate":
+                value_str = f"{stock_value:+.2f}%"
+            else:
+                value_str = f"{stock_value:,.2f}"
+            
+            final_answer = f"{stock_name} ({value_str})"
+        else:
+            final_answer = "조건을 만족하는 종목을 찾지 못했습니다."
+    
+    elif intent == "get_stocks_by_multiple_criteria":
+        if state.get("multiple_criteria_stocks"):
+            stocks = state["multiple_criteria_stocks"][:20]
+            final_answer = ', '.join(stocks)
+        else:
+            final_answer = "모든 조건을 만족하는 종목이 없습니다."
     
     else:
         final_answer = "알 수 없는 요청입니다. 조금 더 자세히 말씀해주시겠어요?"

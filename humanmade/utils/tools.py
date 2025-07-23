@@ -1069,3 +1069,162 @@ def detect_moving_average_cross(
             return dict(result_dict)
         else:
             return all_results
+
+# ----------------------------Phase 3 함수들----------------------------
+
+def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
+    """
+    지정된 날짜의 전체 시장 거래대금 합계를 조회합니다.
+    
+    Args:
+        date: 조회 날짜 (YYYY-MM-DD)
+        market: 시장 ("KRX", "KOSPI", "KOSDAQ")
+    
+    Returns:
+        전체 거래대금 합계 (원) 또는 None
+    """
+    try:
+        print(f"📊 {date} {market} 시장 거래대금을 조회합니다...")
+        
+        target_date = validate_and_normalize_date(date)
+        
+        # safe_fdr_call을 사용하여 주식 리스트 조회
+        try:
+            if market == "KRX":
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KRX'))
+            elif market == "KOSPI":
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KOSPI'))
+            elif market == "KOSDAQ":
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KOSDAQ'))
+            else:
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KRX'))
+                
+            if stock_df is None or stock_df.empty:
+                print("❌ 주식 리스트 조회 실패")
+                return None
+                
+        except Exception as e:
+            print(f"❌ 주식 리스트 조회 오류: {e}")
+            return None
+        
+        # 거래대금 합계 계산을 위한 병렬 처리
+        stock_df = stock_df[stock_df['Market'].notna()]
+        tickers = stock_df[['Code', 'Name']].to_dict('records')
+        
+        def get_stock_trading_amount(stock):
+            ticker = stock['Code']
+            try:
+                # safe_fdr_call을 사용하여 개별 종목 데이터 조회
+                stock_data = safe_fdr_call(lambda: fdr.DataReader(ticker, target_date.strftime('%Y-%m-%d'), target_date.strftime('%Y-%m-%d')))
+                
+                if stock_data is not None and not stock_data.empty and target_date.strftime('%Y-%m-%d') in stock_data.index.astype(str):
+                    row = stock_data.loc[target_date.strftime('%Y-%m-%d')]
+                    close_price = row['Close']
+                    volume = row['Volume']
+                    # 거래대금 = 종가 × 거래량
+                    trading_amount = close_price * volume
+                    return trading_amount
+                return 0
+            except Exception as e:
+                # print(f"종목 {ticker} 거래대금 조회 실패: {e}")
+                return 0
+        
+        # 병렬 처리로 모든 종목의 거래대금 계산
+        trading_amounts = execute_parallel_analysis_with_timeout(
+            get_stock_trading_amount,
+            tickers,
+            max_workers=20,
+            timeout=300  # 5분 타임아웃
+        )
+        
+        total_amount = sum(amount for amount in trading_amounts if amount and amount > 0)
+        
+        print(f"✅ 총 거래대금: {total_amount:,.0f}원 ({total_amount/100000000:,.1f}억원)")
+        
+        return total_amount
+        
+    except Exception as e:
+        print(f"거래대금 조회 오류: {e}")
+        return None
+
+def get_stocks_by_multiple_criteria(
+    date: str, 
+    criteria_list: List[Dict], 
+    market: str = "KRX"
+) -> Optional[List[str]]:
+    """
+    여러 조건을 동시에 만족하는 종목을 찾습니다.
+    
+    Args:
+        date: 조회 날짜
+        criteria_list: 조건 리스트 
+            [
+                {"type": "change_rate", "min_val": 5},  # 등락률 5% 이상
+                {"type": "volume_change", "threshold": 300}  # 거래량 300% 이상
+            ]
+        market: 시장
+    
+    Returns:
+        조건을 모두 만족하는 종목 리스트
+    """
+    try:
+        print(f"📊 복합 조건 검색을 시작합니다... ({len(criteria_list)}개 조건)")
+        
+        all_stocks = set()
+        first_criteria = True
+        
+        for i, criteria in enumerate(criteria_list):
+            print(f"🔍 조건 {i+1}: {criteria}")
+            
+            if criteria["type"] == "change_rate":
+                stocks = get_satisfied_stocks(
+                    date, "change_rate", market, 
+                    min_val=criteria.get("min_val"), 
+                    max_val=criteria.get("max_val")
+                )
+            elif criteria["type"] == "volume_change":
+                stocks = get_volume_change_stocks(
+                    date, 
+                    period=1, 
+                    change_type="surge", 
+                    threshold=criteria.get("threshold", 300),
+                    market=market
+                )
+            elif criteria["type"] == "volume":
+                stocks = get_satisfied_stocks(
+                    date, "volume", market,
+                    min_val=criteria.get("min_val"),
+                    max_val=criteria.get("max_val")
+                )
+            elif criteria["type"] == "close":
+                stocks = get_satisfied_stocks(
+                    date, "close", market,
+                    min_val=criteria.get("min_val"),
+                    max_val=criteria.get("max_val")
+                )
+            else:
+                print(f"⚠️ 지원하지 않는 조건 타입: {criteria['type']}")
+                continue
+            
+            if stocks:
+                stock_set = set(stocks)
+                print(f"✅ 조건 {i+1} 만족 종목: {len(stock_set)}개")
+                
+                if first_criteria:
+                    all_stocks = stock_set
+                    first_criteria = False
+                else:
+                    all_stocks = all_stocks.intersection(stock_set)
+                    print(f"🔗 교집합 결과: {len(all_stocks)}개")
+            else:
+                print(f"❌ 조건 {i+1}을 만족하는 종목이 없습니다.")
+                return []  # 하나라도 조건 만족 종목이 없으면 빈 리스트
+        
+        result = list(all_stocks)
+        print(f"✅ 최종 복합 조건 만족 종목: {len(result)}개")
+        
+        return result
+        
+    except Exception as e:
+        print(f"복합 조건 검색 오류: {e}")
+        return None

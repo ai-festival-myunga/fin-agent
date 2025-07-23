@@ -28,6 +28,11 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     workflow.add_node("get_stock_count", nodes.get_stock_count_node)
     workflow.add_node("get_market_index", nodes.get_market_index_node)
     
+    # Phase 3: 새로운 노드들 추가
+    workflow.add_node("get_market_trading_amount", nodes.get_market_trading_amount_node)
+    workflow.add_node("get_extreme_stock", nodes.get_extreme_stock_node)
+    workflow.add_node("get_stocks_by_multiple_criteria", nodes.get_stocks_by_multiple_criteria_node)
+    
     workflow.add_node("generate_response", nodes.generate_response_node)
 
     # ------------------- 엣지 추가 -------------------
@@ -57,6 +62,12 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
             return "get_stock_count"
         elif intent == "get_market_index":
             return "get_market_index"
+        elif intent == "get_market_trading_amount":
+            return "get_market_trading_amount"
+        elif intent == "get_extreme_stock":
+            return "get_extreme_stock"
+        elif intent == "get_stocks_by_multiple_criteria":
+            return "get_stocks_by_multiple_criteria"
         
         else:
             return "generate_response"
@@ -76,6 +87,10 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
             # Phase 1: 새로운 노드 경로들 추가
             "get_stock_count": "get_stock_count",
             "get_market_index": "get_market_index",
+            # Phase 3: 새로운 노드 경로들 추가
+            "get_market_trading_amount": "get_market_trading_amount",
+            "get_extreme_stock": "get_extreme_stock",
+            "get_stocks_by_multiple_criteria": "get_stocks_by_multiple_criteria",
             
             "generate_response": "generate_response"
         }
@@ -93,6 +108,10 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     # Phase 1: 새로운 노드들에서 응답 생성으로 이동
     workflow.add_edge("get_stock_count", "generate_response")
     workflow.add_edge("get_market_index", "generate_response")
+    # Phase 3: 새로운 노드들에서 응답 생성으로 이동
+    workflow.add_edge("get_market_trading_amount", "generate_response")
+    workflow.add_edge("get_extreme_stock", "generate_response")
+    workflow.add_edge("get_stocks_by_multiple_criteria", "generate_response")
     
     # 응답 생성 끝나면 workflow 종료
     workflow.add_edge("generate_response", END)

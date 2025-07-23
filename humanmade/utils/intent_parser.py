@@ -60,10 +60,16 @@ def parse_intent_with_llm(user_query: str) -> dict:
     }}
 
     ## 추출할 '의도(intent)' 종류
+    - `get_stock_count`: 특정 조건을 만족하는 종목의 개수를 물어볼 때 ("몇 개", "몇개", "개수", "수", "n개")
+    - `get_market_index`: 시장 지수(KOSPI, KOSDAQ 지수)를 물어볼 때 ("KOSPI 지수", "코스피 지수", "KOSDAQ 지수", "코스닥 지수")
     - `get_stock_price`: 특정 종목의 시가, 종가, 고가, 저가, 등락률, 거래량 등 개별 가격 정보를 물어볼 때
     - `get_top_volume_stocks`: 특정일의 거래량 상위 종목을 물어볼 때
     - `get_volume_change_stocks`: 전일 대비 거래량 급증 종목을 물어볼 때
-    - `get_stocks_by_criteria`: 가격, 거래량, 등락률 등 특정 조건을 만족하는 모든 종목을 찾을 때 (예: "등락률이 -10% 이하인 종목", "거래량이 2000만주 이상인 종목", "종가가 10만원 이상인 종목")
+    - `get_stocks_by_criteria`: 가격, 거래량, 등락률 등 특정 조건을 만족하는 모든 종목을 찾을 때 
+      ※ 주의: "상승한", "하락한", "증가한" 등의 키워드가 있을 경우 자동으로 criteria_price_type을 설정
+      - "상승한" → criteria_price_type: "change_rate", min_val: 0
+      - "하락한" → criteria_price_type: "change_rate", max_val: 0  
+      - "거래량이 N 이상" → criteria_price_type: "volume", min_val: N
     - `get_rsi_stocks`: RSI 지표(과매수/과매도)에 따른 종목을 찾을 때
     - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때
     - `get_bollinger_band_touch`: 볼린저 밴드 상단/하단 터치 종목을 물어볼 때
@@ -75,6 +81,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `ticker`: (String) 주식 티커. 없으면 "없음".
     - `market`: (String) "KOSPI", "KOSDAQ", "KRX" 중 하나. 명시적 언급 없으면 "KRX".
     - `price_type`: (String) `get_stock_price` 의도일 때만 사용. "open", "high", "low", "close", "volume", "change_rate" 중 하나. 언급 없으면 "close".
+    - `count_requested`: (Boolean) 개수를 요청하는지 여부. "몇 개", "몇개", "개수", "수", "n개" 키워드 포함 시 true
+    - `specific_count`: (Number) 특정 개수 요청 시 해당 숫자 (예: "5개" → 5, "10개" → 10)
+    - `index_type`: (String) "KOSPI" 또는 "KOSDAQ" 지수 요청 시 사용
     - `output_format`: (String) 사용자가 원하는 출력 형태를 판단.
         - "simple": 종목 이름만 반환 (예: "삼성전자, LG전자, 현대차")
         - "detailed": 상세 정보 포함 반환 (예: "삼성전자(종가:70,000원, 상단:68,000원, 비율:102.9%)")
@@ -162,6 +171,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
         min_val = entities.get("min_val") or entities.get("parameters", {}).get("min_val")
         max_val = entities.get("max_val") or entities.get("parameters", {}).get("max_val")
         
+        # Phase 1 새로운 필드들 추출
+        count_requested = entities.get("count_requested") or entities.get("parameters", {}).get("count_requested")
+        specific_count = entities.get("specific_count") or entities.get("parameters", {}).get("specific_count")
+        index_type = entities.get("index_type") or entities.get("parameters", {}).get("index_type")
+        
         # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
         detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
         simple_keywords = ['알려줘', '뭐야', '어떤 종목', '리스트', '목록']
@@ -175,6 +189,52 @@ def parse_intent_with_llm(user_query: str) -> dict:
         # 3. 둘 다 없거나 LLM 파싱 실패시 기본값 simple
         else:
             output_format = 'simple'
+        
+        # Phase 1: 자동 추론 로직 추가
+        # 1. 개수 인식 키워드 기반 intent 자동 판단
+        count_keywords = ['몇 개', '몇개', '개수', '수는', '수?', '몇']
+        specific_count_pattern = r'(\d+)개'
+        
+        if any(keyword in user_query for keyword in count_keywords) or re.search(specific_count_pattern, user_query):
+            if intent == "get_stocks_by_criteria":
+                intent = "get_stock_count"
+                count_requested = True
+                
+                # 특정 개수 추출 (예: "5개")
+                match = re.search(specific_count_pattern, user_query)
+                if match:
+                    specific_count = int(match.group(1))
+        
+        # 2. KOSPI/KOSDAQ 지수 키워드 기반 intent 자동 판단
+        index_keywords = ['KOSPI 지수', '코스피 지수', 'KOSDAQ 지수', '코스닥 지수', '지수는', '지수?']
+        if any(keyword in user_query for keyword in index_keywords):
+            intent = "get_market_index"
+            if any(keyword in user_query for keyword in ['KOSPI', '코스피']):
+                index_type = "KOSPI"
+            elif any(keyword in user_query for keyword in ['KOSDAQ', '코스닥']):
+                index_type = "KOSDAQ"
+            else:
+                index_type = "KOSPI"  # 기본값
+        
+        # 3. get_stocks_by_criteria의 price_type 자동 추론
+        if intent == "get_stocks_by_criteria" or intent == "get_stock_count":
+            if not criteria_price_type:
+                # 키워드 기반 자동 추론
+                if any(keyword in user_query for keyword in ['상승한', '오른', '플러스', '상승']):
+                    criteria_price_type = "change_rate"
+                    if not min_val:
+                        min_val = 0
+                elif any(keyword in user_query for keyword in ['하락한', '내린', '마이너스', '하락']):
+                    criteria_price_type = "change_rate"
+                    if not max_val:
+                        max_val = 0
+                elif any(keyword in user_query for keyword in ['거래량이', '거래량']):
+                    criteria_price_type = "volume"
+                elif any(keyword in user_query for keyword in ['종가가', '가격이', '비싼', '싼']):
+                    criteria_price_type = "close"
+                else:
+                    # 기본값 설정
+                    criteria_price_type = "change_rate"
         
         return {
             "intent": intent,
@@ -196,7 +256,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "cross_type": cross_type,
             "criteria_price_type": criteria_price_type,
             "min_val": min_val,
-            "max_val": max_val
+            "max_val": max_val,
+            # Phase 1 새로운 필드들
+            "count_requested": count_requested,
+            "specific_count": specific_count,
+            "index_type": index_type
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -221,7 +285,11 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "cross_type": None,
             "criteria_price_type": None,
             "min_val": None,
-            "max_val": None
+            "max_val": None,
+            # Phase 1 새로운 필드들
+            "count_requested": None,
+            "specific_count": None,
+            "index_type": None
         }
 
 
@@ -292,6 +360,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         min_val = parsed_json.get('min_val')
         max_val = parsed_json.get('max_val')
         
+        # Phase 1 새로운 필드들 추출
+        count_requested = parsed_json.get('count_requested')
+        specific_count = parsed_json.get('specific_count')
+        index_type = parsed_json.get('index_type')
+        
         # 상태 업데이트
         state.update({
             "intent": intent,
@@ -316,7 +389,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "cross_type": cross_type,
             "criteria_price_type": criteria_price_type,
             "min_val": min_val,
-            "max_val": max_val
+            "max_val": max_val,
+            # Phase 1 새로운 필드들
+            "count_requested": count_requested,
+            "specific_count": specific_count,
+            "index_type": index_type
         })
         
     except Exception as e:
@@ -343,6 +420,10 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "criteria_price_type": None,
             "min_val": None,
             "max_val": None,
+            # Phase 1 새로운 필드들
+            "count_requested": None,
+            "specific_count": None,
+            "index_type": None,
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"

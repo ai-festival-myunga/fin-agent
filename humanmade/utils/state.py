@@ -51,6 +51,26 @@ class AgentState(TypedDict):
     max_val: Optional[float]
     criteria_price_type: Optional[str]
     
+    # Phase 1 추가 필드들 - 개수 인식
+    count_requested: Optional[bool]
+    specific_count: Optional[int] 
+    stock_count: Optional[int]
+    total_count: Optional[int]
+    
+    # Phase 1 추가 필드들 - KOSPI 지수
+    index_type: Optional[str]  # "KOSPI" 또는 "KOSDAQ"
+    market_index_value: Optional[float]  # 지수 값
+    
+    # Phase 1 추가 필드들 - 거래대금
+    trading_amount: Optional[float]  # 전체 거래대금 (원)
+    trading_amount_billion: Optional[float]  # 거래대금 (억원)
+    
+    # Phase 1 추가 필드들 - 극값 종목
+    extreme_type: Optional[str]  # "highest" 또는 "lowest"
+    extreme_criteria: Optional[str]  # "price", "volume", "change_rate" 등
+    extreme_stock_name: Optional[str]  # 극값 종목명
+    extreme_stock_value: Optional[float]  # 극값
+    
     # 최종 응답
     final_answer: str
     

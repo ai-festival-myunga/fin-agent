@@ -8,34 +8,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pandas.tseries.offsets import BDay
 from collections import defaultdict
 
-"""
-## TODO
-### 단순 조회
-- [X] 2025-06-23에 상승한 종목은 몇 개인가? -> [count_stocks_changes]
-- [X] 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는? -> [top_n_by_change_rate] (코스피로 묶어야함)
-- [ ] 2024-07-15 KOSPI 지수는?
-- [X] 2024-07-30 KOSPI 시장에서 상승한 종목 수는? -> [count_stocks_changes]
-- [X] 2024-12-04 전체 시장 거래대금은? -> [get_total_trading_amount]
-- [ ] 2025-02-15 KOSPI 시장에서 가장 비싼 종목은? 
-
-### 조건 검색
-- [ ] 2025-05-14에 거래량이 전날대비 300% 이상 증가한 종목을 모두 보여줘
-- [ ] 2024-08-30에 등락률이 +5% 이상이면서 거래량이 전날대비 300% 이상 증가한 종목을 모두 보여줘
-- [X] 2024-11-22에 거래량이 2000만주 이상인 종목을 모두 보여줘 -> [get_satisfied_stocks]
-- [X] 2024-09-09에 등락률이 -10% 이하인 종목을 모두 보여줘 -> [get_satisfied_stocks]
-- [X] 2025-06-25에 KOSPI 시장에서 등락률이 +10% 이상인 종목을 모두 보여줘 -> [get_satisfied_stocks]
-- [X] 2025-05-16에 종가가 10만원 이상 20만원 이하인 종목을 모두 보여줘 -> [get_satisfied_stocks]
-
-### 시그널 감지
-- [X] 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘 -> [get_volume_change_stocks]
-- [X] 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘 -> [detect_moving_average_cross]
-- [X] 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘 -> [get_bollinger_band_touch]
-- [X] 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘 -> [get_moving_average_break]
-- [X] 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어? -> [detect_moving_average_cross]
-- [X] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어? -> [detect_moving_average_cross]
-- [X] 2025-02-10부터 2025-03-12까지 데드크로스가 발생한 종목을 알려줘 -> [detect_moving_average_cross]
-"""
-
 def get_n_business_days_ago(n):
     """ 오늘로부터 n 영업일 전을 계산 """
     today = datetime.today()
@@ -178,8 +150,6 @@ def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> O
     else:
         return down_count
 
-
-
 def top_n_by_change_rate(date: str, market: str = "KRX", direction: str = "rising", top_n: int = 5) -> List[str]:
     """가장 많이 오르거나 내린 종목명을 반환한다."""
 
@@ -206,8 +176,6 @@ def top_n_by_change_rate(date: str, market: str = "KRX", direction: str = "risin
     # 3) top_n개 종목명만 반환
     return df_sorted.head(top_n)["Name"].tolist()
 
-
-
 def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
     """ 전체 시장 거래대금 합계"""
     # 1) 날짜 체크
@@ -225,6 +193,43 @@ def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
     total_amount = float(amounts.sum())
 
     return total_amount
+
+def get_market_index(date: str, index_type: str = "KOSPI") -> Optional[float]:
+    """
+    지정된 날짜의 시장 지수(KOSPI/KOSDAQ) 종가를 조회합니다.
+    
+    Args:
+        date: 조회 날짜 (YYYY-MM-DD)
+        index_type: "KOSPI" 또는 "KOSDAQ"
+    
+    Returns:
+        지수 종가 값 또는 None
+    """
+    try:
+        # KOSPI: "^KS11", KOSDAQ: "^KQ11"
+        ticker_map = {
+            "KOSPI": "^KS11", 
+            "KOSDAQ": "^KQ11"
+        }
+        
+        ticker = ticker_map.get(index_type.upper())
+        if not ticker:
+            print(f"지원하지 않는 지수 타입입니다: {index_type}")
+            return None
+            
+        result = get_stock_ohlcv_at_date(ticker, date)
+        if result:
+            # (open, high, low, close, volume) 중 close만 반환
+            close_price = result[3]
+            print(f"{index_type} 지수 ({date}): {close_price:,.2f}")
+            return close_price
+        else:
+            print(f"{index_type} 지수 데이터를 찾을 수 없습니다 ({date})")
+            return None
+        
+    except Exception as e:
+        print(f"시장 지수 조회 오류: {e}")
+        return None
 
 # ----------------------------조건 검색----------------------------
 
@@ -345,6 +350,76 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
     else:
         raise ValueError(f"지원하지 않는 price_type 입니다: {price_type}")
     
+def get_most_xx(date: str, pivot: str = "price", direction: str = "up", market: str = "KRX"):
+    """
+    지정된 날짜(date)와 시장(market)에서 특정 기준(pivot)으로 정렬했을 때,
+    가장 높은(direction="up") 또는 가장 낮은(direction="down") 종목을 찾습니다.
+
+    Args:
+        date (str): 조회할 날짜 (YYYY-MM-DD 형식).
+        pivot (str, optional): 정렬 기준. 
+            - "price": 종가 (기본값)
+            - "volume": 거래량
+            - "amount": 거래대금
+            - "marcap": 시가총액
+            - "changes_ratio": 등락률
+            - "changes": 전일 대비 변동폭
+        direction (str, optional): 정렬 방향. "up" (가장 높은 값) 또는 "down" (가장 낮은 값). 기본값은 "up".
+        market (str, optional): 시장 구분. "KRX", "KOSPI", "KOSDAQ" 등. 기본값은 "KRX".
+
+    Returns:
+        tuple: (종목명, 해당 값). 데이터가 없거나 오류 발생 시 (None, None).
+    """
+    # 1. 인자를 실제 데이터프레임 컬럼명으로 매핑합니다.
+    pivot_map = {
+        "price": "Close",
+        "volume": "Volume",
+        "amount": "Amount",
+        "marcap": "Marcap",
+        "changes_ratio": "ChagesRatio",
+        "changes": "Changes"
+    }
+
+    if pivot not in pivot_map:
+        raise ValueError(f"지원하지 않는 pivot 값입니다: {pivot}. 사용 가능한 값: {list(pivot_map.keys())}")
+
+    column_to_sort = pivot_map[pivot]
+
+    # 2. fdr.StockListing을 사용하여 주식 데이터를 가져옵니다.
+    try:
+        df = fdr.StockListing(market, date)
+        if df.empty:
+            return None, None
+    except Exception as e:
+        print(f"Error: 데이터를 가져오는 중 오류 발생: {e}")
+        return None, None
+
+    # 3. 데이터 타입을 숫자로 변환합니다. (문자열이 섞여 있을 경우 대비)
+    # 변환할 수 없는 값은 NaN(결측치)으로 만듭니다.
+    df[column_to_sort] = pd.to_numeric(df[column_to_sort], errors='coerce')
+    df['Volume'] = pd.to_numeric(df['Volume'], errors='coerce') # 거래량도 안전하게 변환
+
+    # 변환 실패로 NaN이 된 행은 분석에서 제외합니다.
+    df.dropna(subset=[column_to_sort, 'Volume'], inplace=True)
+    
+    # 4. 거래정지 종목 등을 제외하기 위해 거래량이 0보다 큰 종목만 필터링합니다.
+    df_filtered = df[df['Volume'] > 0].copy()
+    
+    if df_filtered.empty:
+        # print(f"Warning: {date}에 거래된 종목이 없습니다.")
+        return None, None
+    
+    # 5. direction에 따라 정렬 순서를 결정하고 데이터를 정렬합니다.
+    is_ascending = direction.lower() == "down"
+    sorted_df = df_filtered.sort_values(by=column_to_sort, ascending=is_ascending)
+
+    # 6. 정렬된 결과의 최상단 종목 정보(이름, 값)를 추출하여 반환합니다.
+    top_stock = sorted_df.iloc[0]
+    stock_name = top_stock['Name']
+    stock_value = top_stock[column_to_sort]
+
+    return stock_name, stock_value
+
 # ----------------------------시그널 감지----------------------------
 
 def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str = "KRX") -> Optional[Tuple[list[str]]]:
@@ -471,7 +546,7 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
     # 종목 로딩
     stock_df = fdr.StockListing(market)
     stock_df = stock_df[stock_df['Market'].notna()]
-    tickers = stock_df[['Code', 'Name'].to_dict('records')]
+    tickers = stock_df[['Code', 'Name']].to_dict('records')
 
     results = []
 
@@ -518,7 +593,7 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
             if result:
                 results.append(result)
 
-    print("분석이 완료되었습니다.")
+    # print("분석이 완료되었습니다.")
 
     # 돌파율 높은 순으로 정렬
     results = sorted(results, key=lambda x: x['pct_above_ma'], reverse=True)

@@ -231,6 +231,102 @@ def get_stocks_by_criteria_node(state: AgentState) -> AgentState:
     
     return state
 
+# ----------------------------Phase 1 새로운 노드들----------------------------
+
+def get_stock_count_node(state: AgentState) -> AgentState:
+    """ 조건에 맞는 종목 개수를 조회하는 노드 """
+    date = state["date"]
+    criteria_price_type = state.get("criteria_price_type", "change_rate")
+    market = state.get("market", "KRX")
+    min_val = state.get("min_val")
+    max_val = state.get("max_val")
+    specific_count = state.get("specific_count")
+    
+    print(f"📊 조건에 맞는 종목 개수를 조회합니다... (date: {date}, type: {criteria_price_type})")
+    print(f"🔧 State에서 가져온 값들: min_val={min_val}, max_val={max_val}")
+    
+    kwargs = {}
+    if min_val is not None:
+        kwargs["min_val"] = min_val
+        print(f"🔧 min_val 설정: {min_val}")
+    if max_val is not None:
+        kwargs["max_val"] = max_val
+        print(f"🔧 max_val 설정: {max_val}")
+    
+    print(f"🔧 최종 kwargs: {kwargs}")
+    
+    try:
+        results = tools.get_satisfied_stocks(date, criteria_price_type, market, **kwargs)
+        
+        if results is not None:
+            count = len(results)
+            print(f"✅ 총 {count}개 종목 발견")
+            
+            # 특정 개수가 요청된 경우 해당 개수만큼만 반환
+            if specific_count and specific_count > 0:
+                limited_results = results[:specific_count]
+                state.update({
+                    "satisfied_stocks": limited_results,
+                    "stock_count": specific_count,
+                    "total_count": count,
+                    "success": True,
+                    "step": "stock_count_retrieved"
+                })
+            else:
+                state.update({
+                    "stock_count": count,
+                    "satisfied_stocks": results,
+                    "success": True,
+                    "step": "stock_count_retrieved"
+                })
+        else:
+            state.update({
+                "error_message": f"{date}에 조건을 만족하는 종목을 찾지 못했습니다.",
+                "success": False,
+                "step": "stock_count_empty"
+            })
+    except Exception as e:
+        print(f"❌ 종목 개수 조회 오류: {e}")
+        state.update({
+            "error_message": f"조건 검색 중 오류가 발생했습니다: {str(e)}",
+            "success": False,
+            "step": "stock_count_failed"
+        })
+    
+    return state
+
+def get_market_index_node(state: AgentState) -> AgentState:
+    """ 시장 지수를 조회하는 노드 """
+    date = state["date"]
+    index_type = state.get("index_type", "KOSPI")
+    
+    print(f"📈 {index_type} 지수를 조회합니다... (date: {date})")
+    
+    try:
+        index_value = tools.get_market_index(date, index_type)
+        
+        if index_value is not None:
+            state.update({
+                "market_index_value": index_value,
+                "success": True,
+                "step": "market_index_retrieved"
+            })
+        else:
+            state.update({
+                "error_message": f"{date} {index_type} 지수 정보를 조회할 수 없습니다.",
+                "success": False,
+                "step": "market_index_failed"
+            })
+    except Exception as e:
+        print(f"❌ 지수 조회 오류: {e}")
+        state.update({
+            "error_message": f"지수 조회 중 오류가 발생했습니다: {str(e)}",
+            "success": False,
+            "step": "market_index_error"
+        })
+    
+    return state
+
 # ----------------------------응답 생성 노드----------------------------
 
 def generate_response_node(state: AgentState) -> AgentState:
@@ -331,6 +427,31 @@ def generate_response_node(state: AgentState) -> AgentState:
             final_answer = ', '.join(top_20)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    # Phase 1 새로운 intent들에 대한 응답 생성
+    elif intent == "get_stock_count":
+        if state.get("stock_count") is not None:
+            count = state["stock_count"]
+            specific_count = state.get("specific_count")
+            
+            if specific_count and specific_count > 0:
+                # 특정 개수 요청 시
+                stocks = state.get("satisfied_stocks", [])
+                final_answer = f"{specific_count}개: {', '.join(stocks)}"
+            else:
+                # 총 개수 요청 시
+                final_answer = f"{count}개"
+        else:
+            final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    elif intent == "get_market_index":
+        if state.get("market_index_value") is not None:
+            index_value = state["market_index_value"]
+            index_type = state.get("index_type", "KOSPI")
+            final_answer = f"{index_value:,.2f}"
+        else:
+            index_type = state.get("index_type", "KOSPI")
+            final_answer = f"{index_type} 지수 정보를 조회할 수 없습니다."
     
     else:
         final_answer = "알 수 없는 요청입니다. 조금 더 자세히 말씀해주시겠어요?"

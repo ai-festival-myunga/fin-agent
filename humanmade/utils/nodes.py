@@ -6,7 +6,14 @@ from . import tools
 def get_stock_price_node(state: AgentState) -> AgentState:
     """ 특정 종목의 주가를 조회하는 노드 """
     
+    # Phase 2: ticker 처리 개선
     ticker = state["ticker"]
+    if ticker == "없음" or not ticker:
+        ticker = None
+    elif ticker and ticker.endswith(".KS"):
+        ticker = ticker[:-3]  # .KS 제거
+        print(f"🔧 .KS 제거: {ticker}")
+    
     date = state["date"]
 
     result = tools.get_stock_ohlcv_at_date(ticker, date)
@@ -125,35 +132,66 @@ def get_bollinger_band_touch_node(state:AgentState) -> AgentState:
 
 def get_volume_change_stocks_node(state: AgentState) -> AgentState:
     """ 거래량 변화 종목을 조회하는 노드 """
+    print("📊 거래량 변화 분석을 시작합니다. 잠시만 기다려주세요...")
+    
     date = state["date"]
-    period = state.get("period", 20)
+    period = state.get("period", 1)  # Phase 2: 기본값을 20에서 1로 변경하여 속도 개선
     change_type = state.get("change_type", "surge")
-    threshold = state.get("volume_threshold") or 5.0
+    threshold = state.get("threshold_percent") or state.get("volume_threshold") or 300  # 기본값 명시
     market = state.get("market", "KRX")
     output_format = state.get("output_format", "simple")
     
-    results = tools.get_volume_change_stocks(date, period=period, change_type=change_type, threshold=threshold, market=market, output_format=output_format)
-    
-    if results is not None:
+    try:
+        results = tools.get_volume_change_stocks(
+            date=date, 
+            period=period, 
+            change_type=change_type, 
+            threshold=threshold, 
+            market=market, 
+            output_format=output_format
+        )
+        
+        if results is not None:
+            print(f"✅ 분석 완료: {len(results)}개 종목 발견")
+            state.update({
+                "volume_change_stocks": results,
+                "success": True,
+                "step": "volume_change_stocks_retrieved"
+            })
+        else:
+            state.update({
+                "error_message": "거래량 변화 종목 조회에 실패했습니다",
+                "success": False,
+                "step": "volume_change_stocks_failed"
+            })
+    except Exception as e:
         state.update({
-            "volume_change_stocks": results,
-            "success": True,
-            "step": "volume_change_stocks_retrieved"
-        })
-    else:
-        state.update({
-            "error_message": "거래량 변화 종목 조회에 실패했습니다",
+            "error_message": f"거래량 변화 종목 조회 중 오류: {str(e)}",
             "success": False,
-            "step": "volume_change_stocks_failed"
+            "step": "volume_change_stocks_error"
         })
+    
     return state
 
 def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     """ 골든크로스/데드크로스를 분석하는 노드 """
+    print("📊 이동평균 크로스 분석을 시작합니다. 잠시만 기다려주세요...")
+    
     start_date = state.get("start_date")
     end_date = state.get("end_date", state.get("date"))
-    ticker = state.get("ticker") if state.get("ticker") != "없음" else None
-    company_name = state.get("company_name") if state.get("company_name") != "없음" else None
+    
+    # Phase 2: ticker 처리 개선
+    ticker = state.get("ticker")
+    if ticker == "없음" or not ticker:
+        ticker = None
+    elif ticker and ticker.endswith(".KS"):
+        ticker = ticker[:-3]  # .KS 제거
+        print(f"🔧 .KS 제거: {ticker}")
+    
+    company_name = state.get("company_name")
+    if company_name == "없음" or not company_name:
+        company_name = None
+    
     short_period = state.get("short_period", 5)
     long_period = state.get("long_period", 20)
     market = state.get("market", "KRX")
@@ -166,30 +204,49 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     if not end_date:
         end_date = start_date
     
-    results = tools.detect_moving_average_cross(
-        start_date=start_date,
-        end_date=end_date,
-        ticker=ticker,
-        name=company_name,
-        short_period=short_period,
-        long_period=long_period,
-        market=market,
-        cross_type=cross_type,
-        output_format=output_format
-    )
-    
-    if results is not None:
+    try:
+        results = tools.detect_moving_average_cross(
+            start_date=start_date,
+            end_date=end_date,
+            ticker=ticker,
+            name=company_name,
+            short_period=short_period,
+            long_period=long_period,
+            market=market,
+            cross_type=cross_type,
+            output_format=output_format
+        )
+        
+        if results is not None:
+            # 결과 타입에 따라 다른 메시지 표시
+            if isinstance(results, int):
+                print(f"✅ 분석 완료: {results}번의 크로스 발견")
+            elif isinstance(results, list):
+                print(f"✅ 분석 완료: {len(results)}개 종목에서 크로스 발견")
+            elif isinstance(results, dict):
+                print(f"✅ 분석 완료: {len(results)}개 종목 분석")
+            else:
+                print("✅ 분석 완료")
+                
+            state.update({
+                "cross_analysis_results": results,
+                "success": True,
+                "step": "cross_analysis_retrieved"
+            })
+        else:
+            state.update({
+                "error_message": "조건을 만족하는 종목이 없습니다.",
+                "success": False,
+                "step": "cross_analysis_empty"
+            })
+    except Exception as e:
+        print(f"❌ 크로스 분석 오류: {e}")
         state.update({
-            "cross_analysis_results": results,
-            "success": True,
-            "step": "cross_analysis_retrieved"
-        })
-    else:
-        state.update({
-            "error_message": "골든크로스/데드크로스 분석에 실패했습니다",
+            "error_message": f"골든크로스/데드크로스 분석 중 오류: {str(e)}",
             "success": False,
-            "step": "cross_analysis_failed"
+            "step": "cross_analysis_error"
         })
+    
     return state
 
 def get_stocks_by_criteria_node(state: AgentState) -> AgentState:

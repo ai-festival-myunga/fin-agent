@@ -69,6 +69,62 @@ def execute_parallel_analysis(analysis_function, data_list: List, max_workers: i
     
     return results
 
+def execute_parallel_analysis_with_timeout(analysis_function, data_list: List, max_workers: int = 20, timeout: int = 300) -> List:
+    """ Phase 2: 타임아웃이 있는 병렬 분석 실행 """
+    results = []
+    total_items = len(data_list)
+    completed_items = 0
+    
+    print(f"📊 총 {total_items}개 항목 분석 시작 (최대 {timeout}초 대기)")
+    
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_data = {
+                executor.submit(analysis_function, data): data for data in data_list
+            }
+            
+            for future in as_completed(future_to_data, timeout=timeout):
+                try:
+                    result = future.result(timeout=10)  # 개별 작업 타임아웃
+                    if result:
+                        results.append(result)
+                    
+                    completed_items += 1
+                    if completed_items % max(1, total_items // 10) == 0:  # 10% 간격으로 진행률 표시
+                        progress = (completed_items / total_items) * 100
+                        print(f"⏳ 진행률: {progress:.1f}% ({completed_items}/{total_items})")
+                        
+                except Exception as e:
+                    # KRX 점검 중 jsonDecodeError 대응
+                    if "JSON" in str(e) or "json" in str(e).lower():
+                        print(f"⚠️ 데이터 파싱 오류 (KRX 점검 중일 가능성): {e}")
+                    else:
+                        print(f"⚠️ 개별 작업 오류: {e}")
+                    completed_items += 1
+                    continue
+                    
+    except Exception as e:
+        if "timeout" in str(e).lower():
+            print(f"⏰ 타임아웃 발생: {timeout}초 초과. 현재까지 {len(results)}개 결과 수집")
+        else:
+            print(f"❌ 병렬 처리 중 전체 오류: {e}")
+    
+    print(f"✅ 분석 완료: {len(results)}개 결과 수집 (총 {completed_items}/{total_items} 처리)")
+    return results
+
+def safe_fdr_call(func, *args, **kwargs):
+    """ Phase 2: FDR 호출 시 KRX 점검 중 에러 처리 """
+    try:
+        return func(*args, **kwargs)
+    except Exception as e:
+        error_msg = str(e).lower()
+        if any(keyword in error_msg for keyword in ['json', 'decode', 'parse', '점검', 'maintenance']):
+            print(f"🚧 KRX 시스템 점검 중이거나 데이터 파싱 오류: {e}")
+            return None
+        else:
+            print(f"❌ FDR 호출 오류: {e}")
+            raise e
+
 # ----------------------------단순 조회----------------------------
 
 def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, float, float, int]]:
@@ -324,7 +380,11 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
         print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
         target_date = today
 
-    stocks_df = fdr.StockListing(market, target_date.strftime('%Y-%m-%d'))
+    stocks_df = safe_fdr_call(fdr.StockListing, market, target_date.strftime('%Y-%m-%d'))
+    
+    if stocks_df is None:  # KRX 점검 중인 경우
+        print(f"🚧 {market} 시장 데이터를 조회할 수 없습니다. 나중에 다시 시도해주세요.")
+        return []
     
     # 데이터 타입 변환 (문자열을 숫자로)
     numeric_columns = ['Open', 'High', 'Low', 'Close', 'Volume', 'ChagesRatio']
@@ -427,8 +487,12 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
     # TODO: get_stock_listing_safe(), execute_parallel_analysis() 공통 함수 사용으로 리팩토링 필요
     # TODO: validate_and_normalize_date() 사용 필요
 
-    # 종목 리스트 가져오기
-    all_stocks = fdr.StockListing(market)
+    # 종목 리스트 가져오기 (KRX 점검 대응)
+    all_stocks = safe_fdr_call(fdr.StockListing, market)
+    
+    if all_stocks is None:  # KRX 점검 중인 경우
+        print(f"🚧 {market} 시장 데이터를 조회할 수 없습니다. 나중에 다시 시도해주세요.")
+        return None
 
     # 날짜 설정
     end_date = pd.to_datetime(date)
@@ -437,8 +501,11 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
     # 병렬로 종목 데이터 수집
     def fetch_stock_rsi(code, name):
         try:
-            # FinanceDataReader로 데이터 가져오기
-            df = fdr.DataReader(code, start_date, end_date)
+            # FinanceDataReader로 데이터 가져오기 (KRX 점검 대응)
+            df = safe_fdr_call(fdr.DataReader, code, start_date, end_date)
+            
+            if df is None:  # KRX 점검 중인 경우
+                return None
 
             if len(df) < 14:
                 return None
@@ -464,24 +531,21 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
         except Exception as e:
             return None
 
-    # 병렬 처리
-    results = []
-    batch_size = 100  # 한 번에 처리할 종목 수
-
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        # 배치로 나누어 처리 (메모리 관리)
-        for i in range(0, len(all_stocks), batch_size):
-            batch = all_stocks.iloc[i:i+batch_size]
-
-            futures = {
-                executor.submit(fetch_stock_rsi, row['Code'], row['Name']): row['Code']
-                for _, row in batch.iterrows()
-            }
-
-            for future in as_completed(futures):
-                result = future.result()
-                if result:
-                    results.append(result)
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 RSI 분석을 시작합니다...")
+    
+    # 개별 종목 분석 함수를 래핑
+    def analyze_single_stock(row):
+        return fetch_stock_rsi(row['Code'], row['Name'])
+    
+    # 전체 종목 리스트를 타임아웃이 있는 병렬 처리로 실행
+    stock_rows = [row for _, row in all_stocks.iterrows()]
+    results = execute_parallel_analysis_with_timeout(
+        analyze_single_stock, 
+        stock_rows, 
+        max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
+        timeout=180      # 3분 타임아웃
+    )
 
     # 결과 정렬
     if condition == "overbought":
@@ -582,18 +646,15 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
             return None
         return None
 
-    # print(f"{market} 시장의 전체 {len(tickers)}개 종목에 대한 분석을 시작합니다")
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 이동평균선 돌파 분석을 시작합니다...")
     
-    # 병렬로 연산
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_to_stock = {executor.submit(analyze_stock, stock): stock for stock in tickers}
-        
-        for future in as_completed(future_to_stock):
-            result = future.result()
-            if result:
-                results.append(result)
-
-    # print("분석이 완료되었습니다.")
+    results = execute_parallel_analysis_with_timeout(
+        analyze_stock, 
+        tickers, 
+        max_workers=max_workers,
+        timeout=180      # 3분 타임아웃
+    )
 
     # 돌파율 높은 순으로 정렬
     results = sorted(results, key=lambda x: x['pct_above_ma'], reverse=True)
@@ -676,12 +737,15 @@ def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 
             return None
         return None
 
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        futures = [executor.submit(check_bollinger_touch, stock) for stock in tickers]
-        for future in as_completed(futures):
-            result = future.result()
-            if result:
-                results.append(result)
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 볼린저 밴드 터치 분석을 시작합니다...")
+    
+    results = execute_parallel_analysis_with_timeout(
+        check_bollinger_touch, 
+        tickers, 
+        max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
+        timeout=200      # 3분 20초 타임아웃
+    )
 
     if band_type == 'upper':
         results.sort(key=lambda x: x['touch_ratio'], reverse=True)
@@ -799,14 +863,15 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
         
         return None
     
-    # 병렬 처리
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        futures = [executor.submit(analyzed_volume_change, stock) for stock in tickers]
-        
-        for future in as_completed(futures):
-            result = future.result()
-            if result:
-                results.append(result)
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 거래량 변화 분석을 시작합니다...")
+    
+    results = execute_parallel_analysis_with_timeout(
+        analyzed_volume_change, 
+        tickers, 
+        max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
+        timeout=240      # 4분 타임아웃
+    )
                 
     if change_type == 'surge':
         results.sort(key=lambda x: x['change_ratio'], reverse=True)
@@ -969,20 +1034,31 @@ def detect_moving_average_cross(
         all_stocks = all_stocks[all_stocks['Market'].isin(['KOSPI', 'KOSDAQ'])]
         tickers = all_stocks[['Code', 'Name']].to_dict('records')
 
+        # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+        print("📊 이동평균 크로스 분석을 시작합니다...")
+        
+        def analyze_cross_for_stock(stock):
+            try:
+                results = find_crosses_for_stock(stock['Code'], stock['Name'], start_dt, end_dt, short_period, long_period, cross_type)
+                return results if results else []
+            except Exception:
+                return []
+        
+        # 모든 결과를 flat list로 수집
+        all_results_list = execute_parallel_analysis_with_timeout(
+            analyze_cross_for_stock, 
+            tickers, 
+            max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
+            timeout=300      # 5분 타임아웃
+        )
+        
+        # 중첩 리스트를 평탄화
         all_results = []
-        with ThreadPoolExecutor(max_workers=20) as executor:
-            future_to_stock = {
-                executor.submit(find_crosses_for_stock, stock['Code'], stock['Name'], start_dt, end_dt, short_period, long_period, cross_type): stock
-                for stock in tickers
-            }
-
-            for future in as_completed(future_to_stock):
-                try:
-                    results = future.result()
-                    if results:
-                        all_results.extend(results)
-                except Exception:
-                    pass
+        for result_list in all_results_list:
+            if isinstance(result_list, list):
+                all_results.extend(result_list)
+            elif result_list:  # 단일 결과인 경우
+                all_results.append(result_list)
 
         all_results.sort(key=lambda x: x['date'])
 

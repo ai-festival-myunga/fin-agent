@@ -16,11 +16,11 @@ my-app/
 
 ## 기능 완성 현황
 ### 단순 조회
-- [X] `구현필요` 2025-06-23에 상승한 종목은 몇 개인가? -> [count_stocks_changes]
-- [X] 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는? -> [top_n_by_change_rate] (코스피로 묶어야함)
+- [ ] 2025-06-23에 상승한 종목은 몇 개인가? -> [count_stocks_changes]
+- [ ] 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는? -> [top_n_by_change_rate] (코스피로 묶어야함)
 - [ ] 2024-07-15 KOSPI 지수는?
-- [X] `구현필요` 2024-07-30 KOSPI 시장에서 상승한 종목 수는? -> [count_stocks_changes]
-- [X] `구현필요` 2024-12-04 전체 시장 거래대금은? -> [get_total_trading_amount]
+- [ ] 2024-07-30 KOSPI 시장에서 상승한 종목 수는? -> [count_stocks_changes]
+- [ ] 2024-12-04 전체 시장 거래대금은? -> [get_total_trading_amount]
 - [ ] 2025-02-15 KOSPI 시장에서 가장 비싼 종목은? 
 
 ### 조건 검색
@@ -40,3 +40,38 @@ my-app/
 - [X] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어? -> [detect_moving_average_cross]
 - [X] 2025-02-10부터 2025-03-12까지 데드크로스가 발생한 종목을 알려줘 -> [detect_moving_average_cross]
 
+## TODO
+- [ ] `count_stocks_changes` 구현 필요
+- [ ] `get_total_trading_amount` 구현 필요
+- [ ] "2025-05-14에 거래량이 전날대비 300% 이상 증가한 종목을 모두
+  보여줘"
+
+
+❯ python -m humanmade.agent                     
+주식 정보 AGENT
+==================================================
+무엇이 궁금하신가요?
+> 2025-05-14에 거래량이 전날대비 300% 이상 증가한 종목을 모두
+  보여줘
+[질문] 2025-05-14에 거래량이 전날대비 300% 이상 증가한 종목을 모두
+------------------------------
+🔍 정규표현식으로 날짜 '2025-05-14'를 찾았습니다.
+
+🔍 LLM 응답 원본: {
+  "intent": "get_volume_change_stocks",
+  "entities": {
+    "start_date": "2025-05-14",
+    "threshold_percent": 300,
+    "change_type": "both",
+    "output_format": "simple"
+  }
+}
+🔍 추출된 JSON: {
+  "intent": "get_volume_change_stocks",
+  "entities": {
+    "start_date": "2025-05-14",
+    "threshold_percent": 300,
+    "change_type": "both",
+    "output_format": "simple"
+  }
+}

@@ -287,11 +287,16 @@ def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: O
     if max_val is not None:
         conditions &= (df['ChagesRatio'] <= max_val)
         
-    return df[conditions]['ChagesRatio'].tolist()
+    return df[conditions]['Name'].tolist()
 
 # 위의 filter 함수들을 사용해 조건 검색
 def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwargs) -> Optional[list[str]]:
     """ 조건에 맞는 주식들 조회 """
+    # DEBUG: 함수 호출 인수 확인
+    print(f"🔍 [DEBUG] get_satisfied_stocks 호출됨:")
+    print(f"🔍 [DEBUG] date={date}, price_type={price_type}, market={market}")
+    print(f"🔍 [DEBUG] kwargs={kwargs}")
+    
     # TODO: validate_and_normalize_date(), get_stock_listing_safe() 공통 함수 사용으로 리팩토링 필요
     
     target_date = pd.to_datetime(date)
@@ -303,6 +308,12 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
         target_date = today
 
     stocks_df = fdr.StockListing(market, target_date.strftime('%Y-%m-%d'))
+    
+    # 데이터 타입 변환 (문자열을 숫자로)
+    numeric_columns = ['Open', 'High', 'Low', 'Close', 'Volume', 'ChagesRatio']
+    for col in numeric_columns:
+        if col in stocks_df.columns:
+            stocks_df[col] = pd.to_numeric(stocks_df[col], errors='coerce')
     
     filter_map = {
         'open': filter_by_open_price,
@@ -316,7 +327,9 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
     filter_function = filter_map.get(price_type)
     
     if filter_function:
-        return filter_function(stocks_df, **kwargs)
+        min_val = kwargs.get('min_val')
+        max_val = kwargs.get('max_val')
+        return filter_function(stocks_df, min_val, max_val)
     else:
         raise ValueError(f"지원하지 않는 price_type 입니다: {price_type}")
     
@@ -617,7 +630,9 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
         조건 충족 종목 리스트 (simple: 종목명만, detailed: 포맷팅된 문자열)
     """
 
-    if threshold > 100:
+    if threshold is None:
+        threshold = 5.0
+    elif threshold > 100:
         threshold /= 100
 
     # 입력값 확인

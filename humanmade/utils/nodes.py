@@ -128,7 +128,7 @@ def get_volume_change_stocks_node(state: AgentState) -> AgentState:
     date = state["date"]
     period = state.get("period", 20)
     change_type = state.get("change_type", "surge")
-    threshold = state.get("volume_threshold", 5.0)
+    threshold = state.get("volume_threshold") or 5.0
     market = state.get("market", "KRX")
     output_format = state.get("output_format", "simple")
     
@@ -190,6 +190,45 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             "success": False,
             "step": "cross_analysis_failed"
         })
+    return state
+
+def get_stocks_by_criteria_node(state: AgentState) -> AgentState:
+    """ 조건에 맞는 종목들을 조회하는 노드 """
+    date = state["date"]
+    criteria_price_type = state.get("criteria_price_type", "close")
+    market = state.get("market", "KRX")
+    min_val = state.get("min_val")
+    max_val = state.get("max_val")
+    
+    # kwargs 준비
+    kwargs = {}
+    if min_val is not None:
+        kwargs["min_val"] = min_val
+    if max_val is not None:
+        kwargs["max_val"] = max_val
+    
+    try:
+        results = tools.get_satisfied_stocks(date, criteria_price_type, market, **kwargs)
+        
+        if results is not None and len(results) > 0:
+            state.update({
+                "satisfied_stocks": results,
+                "success": True,
+                "step": "stocks_by_criteria_retrieved"
+            })
+        else:
+            state.update({
+                "error_message": f"{date}에 조건을 만족하는 종목을 찾지 못했습니다.",
+                "success": False,
+                "step": "stocks_by_criteria_empty"
+            })
+    except Exception as e:
+        state.update({
+            "error_message": f"조건 검색 중 오류가 발생했습니다: {str(e)}",
+            "success": False,
+            "step": "stocks_by_criteria_failed"
+        })
+    
     return state
 
 # ----------------------------응답 생성 노드----------------------------
@@ -283,6 +322,13 @@ def generate_response_node(state: AgentState) -> AgentState:
             for stock_name, dates in list(results.items())[:20]:
                 formatted_results.append(f"{stock_name}({len(dates)}회)")
             final_answer = ', '.join(formatted_results)
+        else:
+            final_answer = "조건을 만족하는 종목이 없습니다."
+    
+    elif intent == "get_stocks_by_criteria":
+        if state.get("satisfied_stocks"):
+            top_20 = state['satisfied_stocks'][:20]
+            final_answer = ', '.join(top_20)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     

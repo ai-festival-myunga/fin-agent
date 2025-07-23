@@ -63,6 +63,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `get_stock_price`: 특정 종목의 시가, 종가, 고가, 저가, 등락률, 거래량 등 개별 가격 정보를 물어볼 때
     - `get_top_volume_stocks`: 특정일의 거래량 상위 종목을 물어볼 때
     - `get_volume_change_stocks`: 전일 대비 거래량 급증 종목을 물어볼 때
+    - `get_stocks_by_criteria`: 가격, 거래량, 등락률 등 특정 조건을 만족하는 모든 종목을 찾을 때 (예: "등락률이 -10% 이하인 종목", "거래량이 2000만주 이상인 종목", "종가가 10만원 이상인 종목")
     - `get_rsi_stocks`: RSI 지표(과매수/과매도)에 따른 종목을 찾을 때
     - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때
     - `get_bollinger_band_touch`: 볼린저 밴드 상단/하단 터치 종목을 물어볼 때
@@ -85,17 +86,25 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `parameters`: (Object) 추가 조건이 있을 경우 사용. 없으면 빈 객체(`{{}}`).
         - `rsi_threshold`: (Number) RSI 기준값.
         - `rsi_condition`: (String) "overbought" 또는 "oversold".
-        - `threshold_percent`: (Number) 거래량 증가율 기준.
+        - `threshold_percent`: (Number) `get_volume_change_stocks` 의도일 때만 사용. 거래량 증가율 기준 (예: 300 = 300% 증가).
         - `period`: (Number) 이동평균선 또는 볼린저밴드 기간. 언급 없으면 20.
         - `band_type`: (String) `get_bollinger_band_touch` 의도일 때만 사용. "upper" 또는 "lower". 언급 없으면 "upper".
         - `change_type`: (String) `get_volume_change_stocks` 의도일 때만 사용. "surge" (급등), "plunge" (급락), "both" (모두). 언급 없으면 "surge".
-        - `volume_threshold`: (Number) `get_volume_change_stocks` 의도일 때만 사용. 거래량 변화 임계값. 언급 없으면 5.0.
         - `threshold`: (Number) 돌파 또는 터치 기준값.
         - `start_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 시작 날짜 (YYYY-MM-DD).
         - `end_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 종료 날짜 (YYYY-MM-DD).
         - `short_period`: (Number) `detect_moving_average_cross` 의도일 때만 사용. 단기 이동평균 기간. 언급 없으면 5.
         - `long_period`: (Number) `detect_moving_average_cross` 의도일 때만 사용. 장기 이동평균 기간. 언급 없으면 20.
         - `cross_type`: (String) `detect_moving_average_cross` 의도일 때만 사용. "golden" (골든크로스), "dead" (데드크로스), "both" (모두). 언급 없으면 "both".
+        - `criteria_price_type`: (String) `get_stocks_by_criteria` 의도일 때만 사용. 조건 기준 ("open", "high", "low", "close", "volume", "change_rate").
+        - `min_val`: (Number) `get_stocks_by_criteria` 의도일 때만 사용. 최소값 조건 (예: "10만원 이상" → 100000, "5% 이상" → 5).
+        - `max_val`: (Number) `get_stocks_by_criteria` 의도일 때만 사용. 최대값 조건 (예: "20만원 이하" → 200000, "-10% 이하" → -10).
+        
+    ## 중요: "이상/이하" 키워드 처리 규칙
+    - "X 이상": min_val에 X 값 저장
+    - "X 이하": max_val에 X 값 저장  
+    - "X 이상 Y 이하": min_val에 X, max_val에 Y 저장
+    - 예시: "등락률이 -10% 이하" → max_val: -10 (min_val: null)
 
     ## 출력 형식 (가장 중요)
     - **반드시 JSON 형식으로만 응답해야 합니다.**
@@ -141,13 +150,17 @@ def parse_intent_with_llm(user_query: str) -> dict:
         band_type = entities.get("band_type") or entities.get("parameters", {}).get("band_type")
         output_format = entities.get("output_format") or entities.get("parameters", {}).get("output_format")
         change_type = entities.get("change_type") or entities.get("parameters", {}).get("change_type")
-        volume_threshold = entities.get("volume_threshold") or entities.get("parameters", {}).get("volume_threshold")
+        volume_threshold = entities.get("volume_threshold") or entities.get("parameters", {}).get("volume_threshold") or entities.get("threshold_percent") or entities.get("parameters", {}).get("threshold_percent")
         
         start_date = entities.get("start_date") or entities.get("parameters", {}).get("start_date")
         end_date = entities.get("end_date") or entities.get("parameters", {}).get("end_date")
         short_period = entities.get("short_period") or entities.get("parameters", {}).get("short_period")
         long_period = entities.get("long_period") or entities.get("parameters", {}).get("long_period")
         cross_type = entities.get("cross_type") or entities.get("parameters", {}).get("cross_type")
+        
+        criteria_price_type = entities.get("criteria_price_type") or entities.get("parameters", {}).get("criteria_price_type")
+        min_val = entities.get("min_val") or entities.get("parameters", {}).get("min_val")
+        max_val = entities.get("max_val") or entities.get("parameters", {}).get("max_val")
         
         # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
         detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
@@ -180,7 +193,10 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "end_date": end_date,
             "short_period": short_period,
             "long_period": long_period,
-            "cross_type": cross_type
+            "cross_type": cross_type,
+            "criteria_price_type": criteria_price_type,
+            "min_val": min_val,
+            "max_val": max_val
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -202,7 +218,10 @@ def parse_intent_with_llm(user_query: str) -> dict:
             "end_date": None,
             "short_period": None,
             "long_period": None,
-            "cross_type": None
+            "cross_type": None,
+            "criteria_price_type": None,
+            "min_val": None,
+            "max_val": None
         }
 
 
@@ -269,6 +288,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         short_period = parsed_json.get('short_period')
         long_period = parsed_json.get('long_period')
         cross_type = parsed_json.get('cross_type')
+        criteria_price_type = parsed_json.get('criteria_price_type')
+        min_val = parsed_json.get('min_val')
+        max_val = parsed_json.get('max_val')
         
         # 상태 업데이트
         state.update({
@@ -291,7 +313,10 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "end_date": end_date,
             "short_period": short_period,
             "long_period": long_period,
-            "cross_type": cross_type
+            "cross_type": cross_type,
+            "criteria_price_type": criteria_price_type,
+            "min_val": min_val,
+            "max_val": max_val
         })
         
     except Exception as e:
@@ -315,6 +340,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "short_period": None,
             "long_period": None,
             "cross_type": None,
+            "criteria_price_type": None,
+            "min_val": None,
+            "max_val": None,
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"

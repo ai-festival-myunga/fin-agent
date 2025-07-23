@@ -42,10 +42,14 @@ class AgentState(TypedDict):
     volume_change_stocks: Optional[List[str]] # 거래량 변화 종목들
     stock_data: Optional[dict] # 상세 주가 정보 (OHLCV + 지표)
     filtered_stocks: Optional[List[str]] # 조건 만족 종목들
+    satisfied_stocks: Optional[List[str]] # get_stocks_by_criteria 결과 종목들
     market_stats: Optional[dict]  # 시장 통계 정보 e.g. "오늘 시장 어때?" 정보들
     ma_break_stocks: Optional[List[str]]
     bollinger_touch_stocks: Optional[List[str]]
     error_message: Optional[str]
+    min_val: Optional[float]
+    max_val: Optional[float]
+    criteria_price_type: Optional[str]
     
     # 최종 응답
     final_answer: str

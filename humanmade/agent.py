@@ -146,7 +146,7 @@ def handler(event, context):
         else:
             body = event
 
-        user_query = body.get('query')
+        user_query = body.get('query') or body.get('question')
 
         if not user_query:
             return {

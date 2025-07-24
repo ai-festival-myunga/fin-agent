@@ -90,7 +90,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `index_type`: (String) "KOSPI" 또는 "KOSDAQ" 지수 요청 시 사용
     - `extreme_type`: (String) "highest" (가장 높은) 또는 "lowest" (가장 낮은). "비싼/최고가" → "highest", "싼/최저가" → "lowest"
     - `extreme_criteria`: (String) 극값 기준 ("price", "volume", "change_rate" 등)
-    - `criteria_list`: (Array) 복합 조건 리스트. 예: [{"type": "change_rate", "min_val": 5}, {"type": "volume_change", "threshold": 300}]
+    - `criteria_list`: (Array) 복합 조건 리스트. 예: [{{"type": "change_rate", "min_val": 5}}, {{"type": "volume_change", "threshold": 300}}]
     - `output_format`: (String) 사용자가 원하는 출력 형태를 판단.
         - "simple": 종목 이름만 반환 (예: "삼성전자, LG전자, 현대차")
         - "detailed": 상세 정보 포함 반환 (예: "삼성전자(종가:70,000원, 상단:68,000원, 비율:102.9%)")

@@ -184,34 +184,96 @@ def parse_intent_with_llm(user_query: str) -> dict:
         entities = parsed_info.get("entities", {})
 
         # RSI 파라미터 추출 (entities 직접 또는 parameters 객체에서)
-        rsi_threshold = entities.get("rsi_threshold") or entities.get("parameters", {}).get("rsi_threshold")
-        rsi_condition = entities.get("rsi_condition") or entities.get("parameters", {}).get("rsi_condition")
-        threshold_percent = entities.get("threshold_percent") or entities.get("parameters", {}).get("threshold_percent")
+        rsi_threshold = entities.get("rsi_threshold")
+        if rsi_threshold is None:
+            rsi_threshold = entities.get("parameters", {}).get("rsi_threshold")
+            
+        rsi_condition = entities.get("rsi_condition")
+        if rsi_condition is None:
+            rsi_condition = entities.get("parameters", {}).get("rsi_condition")
+            
+        threshold_percent = entities.get("threshold_percent")
+        if threshold_percent is None:
+            threshold_percent = entities.get("parameters", {}).get("threshold_percent")
         
-        band_type = entities.get("band_type") or entities.get("parameters", {}).get("band_type")
-        output_format = entities.get("output_format") or entities.get("parameters", {}).get("output_format")
-        change_type = entities.get("change_type") or entities.get("parameters", {}).get("change_type")
-        volume_threshold = entities.get("volume_threshold") or entities.get("parameters", {}).get("volume_threshold") or entities.get("threshold_percent") or entities.get("parameters", {}).get("threshold_percent")
+        band_type = entities.get("band_type")
+        if band_type is None:
+            band_type = entities.get("parameters", {}).get("band_type")
+            
+        output_format = entities.get("output_format")
+        if output_format is None:
+            output_format = entities.get("parameters", {}).get("output_format")
+            
+        change_type = entities.get("change_type")
+        if change_type is None:
+            change_type = entities.get("parameters", {}).get("change_type")
+            
+        volume_threshold = entities.get("volume_threshold")
+        if volume_threshold is None:
+            volume_threshold = entities.get("parameters", {}).get("volume_threshold")
+            if volume_threshold is None:
+                volume_threshold = entities.get("threshold_percent")
+                if volume_threshold is None:
+                    volume_threshold = entities.get("parameters", {}).get("threshold_percent")
         
-        start_date = entities.get("start_date") or entities.get("parameters", {}).get("start_date")
-        end_date = entities.get("end_date") or entities.get("parameters", {}).get("end_date")
-        short_period = entities.get("short_period") or entities.get("parameters", {}).get("short_period")
-        long_period = entities.get("long_period") or entities.get("parameters", {}).get("long_period")
-        cross_type = entities.get("cross_type") or entities.get("parameters", {}).get("cross_type")
+        start_date = entities.get("start_date")
+        if start_date is None:
+            start_date = entities.get("parameters", {}).get("start_date")
+            
+        end_date = entities.get("end_date")
+        if end_date is None:
+            end_date = entities.get("parameters", {}).get("end_date")
+            
+        short_period = entities.get("short_period")
+        if short_period is None:
+            short_period = entities.get("parameters", {}).get("short_period")
+            
+        long_period = entities.get("long_period")
+        if long_period is None:
+            long_period = entities.get("parameters", {}).get("long_period")
+            
+        cross_type = entities.get("cross_type")
+        if cross_type is None:
+            cross_type = entities.get("parameters", {}).get("cross_type")
         
-        criteria_price_type = entities.get("criteria_price_type") or entities.get("parameters", {}).get("criteria_price_type")
-        min_val = entities.get("min_val") or entities.get("parameters", {}).get("min_val")
-        max_val = entities.get("max_val") or entities.get("parameters", {}).get("max_val")
+        criteria_price_type = entities.get("criteria_price_type")
+        if criteria_price_type is None:
+            criteria_price_type = entities.get("parameters", {}).get("criteria_price_type")
+            
+        # 중요: min_val, max_val은 0일 수 있으므로 is None으로 체크
+        min_val = entities.get("min_val")
+        if min_val is None:
+            min_val = entities.get("parameters", {}).get("min_val")
+            
+        max_val = entities.get("max_val")
+        if max_val is None:
+            max_val = entities.get("parameters", {}).get("max_val")
         
         # Phase 1 새로운 필드들 추출
-        count_requested = entities.get("count_requested") or entities.get("parameters", {}).get("count_requested")
-        specific_count = entities.get("specific_count") or entities.get("parameters", {}).get("specific_count")
-        index_type = entities.get("index_type") or entities.get("parameters", {}).get("index_type")
+        count_requested = entities.get("count_requested")
+        if count_requested is None:
+            count_requested = entities.get("parameters", {}).get("count_requested")
+            
+        specific_count = entities.get("specific_count")
+        if specific_count is None:
+            specific_count = entities.get("parameters", {}).get("specific_count")
+            
+        index_type = entities.get("index_type")
+        if index_type is None:
+            index_type = entities.get("parameters", {}).get("index_type")
         
         # Phase 3 새로운 필드들 추출
-        extreme_type = entities.get("extreme_type") or entities.get("parameters", {}).get("extreme_type")
-        extreme_criteria = entities.get("extreme_criteria") or entities.get("parameters", {}).get("extreme_criteria")
-        criteria_list = entities.get("criteria_list") or entities.get("parameters", {}).get("criteria_list")
+        extreme_type = entities.get("extreme_type")
+        if extreme_type is None:
+            extreme_type = entities.get("parameters", {}).get("extreme_type")
+            
+        extreme_criteria = entities.get("extreme_criteria")
+        if extreme_criteria is None:
+            extreme_criteria = entities.get("parameters", {}).get("extreme_criteria")
+            
+        criteria_list = entities.get("criteria_list")
+        if criteria_list is None:
+            criteria_list = entities.get("parameters", {}).get("criteria_list")
         
         # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
         detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
@@ -230,8 +292,16 @@ def parse_intent_with_llm(user_query: str) -> dict:
         # Phase 1: 자동 추론 로직 추가
         # 1. 개수 인식 키워드 기반 intent 자동 판단
         count_keywords = ['몇 개', '몇개', '개수', '수는', '수?', '몇']
+        frequency_keywords = ['몇번', '몇 번', '횟수', '회수', '번 발생']
         specific_count_pattern = r'(\d+)개'
         
+        # 횟수 질문 처리 (크로스 분석에 특화)
+        if any(keyword in user_query for keyword in frequency_keywords):
+            if intent == "detect_moving_average_cross":
+                count_requested = True
+                output_format = 'count'  # 횟수만 반환하도록 설정
+        
+        # 개수 질문 처리 (종목 개수에 특화)
         if any(keyword in user_query for keyword in count_keywords) or re.search(specific_count_pattern, user_query):
             if intent == "get_stocks_by_criteria":
                 intent = "get_stock_count"
@@ -458,6 +528,18 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         extreme_type = parsed_json.get('extreme_type')
         extreme_criteria = parsed_json.get('extreme_criteria')
         criteria_list = parsed_json.get('criteria_list')
+        
+        # criteria_list에서 min_val, max_val, criteria_price_type 추출
+        if criteria_list and isinstance(criteria_list, list) and len(criteria_list) > 0:
+            first_criteria = criteria_list[0]
+            if isinstance(first_criteria, dict):
+                # 첫 번째 criteria에서 값 추출
+                if not criteria_price_type and first_criteria.get("type"):
+                    criteria_price_type = first_criteria.get("type")
+                if min_val is None and first_criteria.get("min_val") is not None:
+                    min_val = first_criteria.get("min_val")
+                if max_val is None and first_criteria.get("max_val") is not None:
+                    max_val = first_criteria.get("max_val")
         
         # 상태 업데이트
         state.update({

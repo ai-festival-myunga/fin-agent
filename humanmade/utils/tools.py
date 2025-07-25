@@ -350,7 +350,7 @@ def filter_by_volume(df: pd.DataFrame, min_val: Optional[int], max_val: Optional
         
     return df[conditions]['Name'].tolist()
 
-def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: Optional[float]) -> pd.DataFrame:
+def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: Optional[float], sort_by: str = None, limit: int = None) -> pd.DataFrame:
     """ 등락율 조건 검색 """
     conditions = pd.Series(True, index=df.index)
     
@@ -359,11 +359,25 @@ def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: O
         
     if max_val is not None:
         conditions &= (df['ChagesRatio'] <= max_val)
+    
+    filtered_df = df[conditions]
+    
+    # 정렬 처리
+    if sort_by == 'desc':
+        # 등락률 내림차순 정렬 (상승률 높은 순)
+        filtered_df = filtered_df.sort_values('ChagesRatio', ascending=False)
+    elif sort_by == 'asc':
+        # 등락률 오름차순 정렬 (하락률 높은 순)
+        filtered_df = filtered_df.sort_values('ChagesRatio', ascending=True)
+    
+    # 개수 제한
+    if limit and limit > 0:
+        filtered_df = filtered_df.head(limit)
         
-    return df[conditions]['Name'].tolist()
+    return filtered_df['Name'].tolist()
 
 # 위의 filter 함수들을 사용해 조건 검색
-def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwargs) -> Optional[list[str]]:
+def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", sort_by: str = None, **kwargs) -> Optional[list[str]]:
     """ 조건에 맞는 주식들 조회 """
     # DEBUG: 함수 호출 인수 확인
     print(f"🔍 [DEBUG] get_satisfied_stocks 호출됨:")
@@ -406,7 +420,13 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
     if filter_function:
         min_val = kwargs.get('min_val')
         max_val = kwargs.get('max_val')
-        return filter_function(stocks_df, min_val, max_val)
+        limit = kwargs.get('limit')
+        
+        # change_rate의 경우 정렬 지원
+        if price_type == 'change_rate':
+            return filter_function(stocks_df, min_val, max_val, sort_by, limit)
+        else:
+            return filter_function(stocks_df, min_val, max_val)
     else:
         raise ValueError(f"지원하지 않는 price_type 입니다: {price_type}")
     
@@ -543,7 +563,7 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
     results = execute_parallel_analysis_with_timeout(
         analyze_single_stock, 
         stock_rows, 
-        max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
+        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
         timeout=180      # 3분 타임아웃
     )
 
@@ -743,8 +763,8 @@ def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 
     results = execute_parallel_analysis_with_timeout(
         check_bollinger_touch, 
         tickers, 
-        max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
-        timeout=200      # 3분 20초 타임아웃
+        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+        timeout=180      # 3분 20초 타임아웃
     )
 
     if band_type == 'upper':
@@ -784,7 +804,9 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
     if threshold is None:
         threshold = 5.0
     elif threshold > 100:
-        threshold /= 100
+        # 300% 증가 = 기존 + 300% = 400% = 4.0배
+        # threshold를 증가율에서 배수로 변환: (100% + threshold%) / 100%
+        threshold = (100 + threshold) / 100
 
     # 입력값 확인
     if change_type not in ['surge', 'plunge', 'both']:
@@ -869,8 +891,8 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
     results = execute_parallel_analysis_with_timeout(
         analyzed_volume_change, 
         tickers, 
-        max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
-        timeout=240      # 4분 타임아웃
+        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+        timeout=180      # 3분 타임아웃
     )
                 
     if change_type == 'surge':
@@ -1048,8 +1070,8 @@ def detect_moving_average_cross(
         all_results_list = execute_parallel_analysis_with_timeout(
             analyze_cross_for_stock, 
             tickers, 
-            max_workers=10,  # 속도 개선을 위해 20에서 10으로 감소
-            timeout=300      # 5분 타임아웃
+            max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+            timeout=240      # 4분 타임아웃
         )
         
         # 중첩 리스트를 평탄화
@@ -1060,15 +1082,33 @@ def detect_moving_average_cross(
             elif result_list:  # 단일 결과인 경우
                 all_results.append(result_list)
 
-        all_results.sort(key=lambda x: x['date'])
+        # 결과가 있는 경우에만 정렬 수행
+        if all_results:
+            try:
+                # 유효한 딕셔너리 결과만 필터링
+                valid_results = [r for r in all_results if isinstance(r, dict) and 'date' in r and 'name' in r]
+                if valid_results:
+                    valid_results.sort(key=lambda x: x['date'])
+                    all_results = valid_results
+                    print(f"✅ 분석 완료: {len(all_results)}개 종목에서 크로스 발견")
+                else:
+                    print("✅ 분석 완료: 유효한 크로스 결과 없음")
+                    all_results = []
+            except Exception as e:
+                print(f"❌ 결과 정렬 중 오류: {e}")
+                all_results = []
 
         if output_format == 'simple':
-            result_dict = defaultdict(list)
-            for r in all_results:
-                result_dict[r['name']].append(r['date'])
-            return dict(result_dict)
+            if all_results:
+                result_dict = defaultdict(list)
+                for r in all_results:
+                    if isinstance(r, dict) and 'name' in r and 'date' in r:
+                        result_dict[r['name']].append(r['date'])
+                return dict(result_dict)
+            else:
+                return {}
         else:
-            return all_results
+            return all_results if all_results else []
 
 # ----------------------------Phase 3 함수들----------------------------
 

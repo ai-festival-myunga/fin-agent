@@ -197,6 +197,11 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     market = state.get("market", "KRX")
     cross_type = state.get("cross_type", "both")
     output_format = state.get("output_format", "simple")
+    count_requested = state.get("count_requested", False)
+    
+    # 단일 종목에 대한 횟수 질문인 경우 count 모드로 처리
+    if count_requested and (ticker or company_name):
+        output_format = "count"
     
     if not start_date:
         start_date = state.get("date")
@@ -252,10 +257,23 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
 def get_stocks_by_criteria_node(state: AgentState) -> AgentState:
     """ 조건에 맞는 종목들을 조회하는 노드 """
     date = state["date"]
-    criteria_price_type = state.get("criteria_price_type", "close")
     market = state.get("market", "KRX")
-    min_val = state.get("min_val")
-    max_val = state.get("max_val")
+    
+    # criteria_list가 있으면 첫 번째 조건을 사용, 없으면 직접 파라미터 사용
+    criteria_list = state.get("criteria_list")
+    if criteria_list and len(criteria_list) > 0:
+        # criteria_list에서 첫 번째 조건 사용
+        first_criteria = criteria_list[0]
+        criteria_price_type = first_criteria.get("type", "close")
+        min_val = first_criteria.get("min_val")
+        max_val = first_criteria.get("max_val")
+        print(f"📊 criteria_list에서 조건 추출: type={criteria_price_type}, min_val={min_val}, max_val={max_val}")
+    else:
+        # 직접 파라미터 사용 (기존 방식)
+        criteria_price_type = state.get("criteria_price_type", "close")
+        min_val = state.get("min_val")
+        max_val = state.get("max_val")
+        print(f"📊 직접 파라미터 사용: type={criteria_price_type}, min_val={min_val}, max_val={max_val}")
     
     # kwargs 준비
     kwargs = {}
@@ -559,7 +577,19 @@ def generate_response_node(state: AgentState) -> AgentState:
     
     elif intent == "get_moving_average_break":
         if state.get("ma_break_stocks"):
-            top_20 = state['ma_break_stocks'][:20]
+            results = state['ma_break_stocks']
+            # 모든 요소를 안전하게 문자열로 변환
+            top_20 = []
+            for r in results[:20]:
+                if isinstance(r, dict):
+                    # 딕셔너리인 경우 name 키 사용, 없으면 str 변환
+                    name = r.get('name') if 'name' in r else str(r)
+                    top_20.append(name)
+                elif isinstance(r, str):
+                    top_20.append(r)
+                else:
+                    # 기타 타입은 문자열로 변환
+                    top_20.append(str(r))
             final_answer = ', '.join(top_20)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
@@ -580,30 +610,50 @@ def generate_response_node(state: AgentState) -> AgentState:
     
     elif intent == "detect_moving_average_cross":
         results = state.get("cross_analysis_results")
+        count_requested = state.get("count_requested", False)
+        
         if isinstance(results, int):
             final_answer = f"해당 기간 동안 {results}번의 크로스가 발생했습니다."
-        elif isinstance(results, list) and results:
-            if state.get("output_format") == "detailed":
-                formatted_results = []
-                for r in results[:20]:
-                    if isinstance(r, dict):
-                        formatted_results.append(f"{r['name']}({r['cross_type']}, {r['date']}, 종가:{r['close']})")
-                    else:
-                        formatted_results.append(str(r))
-                final_answer = ', '.join(formatted_results)
-            else:
-                if isinstance(results[0], dict):
-                    names = [r['name'] for r in results[:20]]
-                    final_answer = ', '.join(names)
+        elif isinstance(results, list):
+            if len(results) == 0:
+                # 빈 리스트인 경우: 횟수 질문이면 "0번", 종목 질문이면 "없습니다"
+                if count_requested or "몇번" in state.get("user_query", ""):
+                    final_answer = "해당 기간 동안 0번의 크로스가 발생했습니다."
                 else:
-                    final_answer = ', '.join(map(str, results[:20]))
+                    final_answer = "조건을 만족하는 종목이 없습니다."
+            else:
+                if state.get("output_format") == "detailed":
+                    formatted_results = []
+                    for r in results[:20]:
+                        if isinstance(r, dict):
+                            formatted_results.append(f"{r['name']}({r['cross_type']}, {r['date']}, 종가:{r['close']})")
+                        else:
+                            formatted_results.append(str(r))
+                    final_answer = ', '.join(formatted_results)
+                else:
+                    if isinstance(results[0], dict):
+                        names = [r['name'] for r in results[:20]]
+                        final_answer = ', '.join(names)
+                    else:
+                        final_answer = ', '.join(map(str, results[:20]))
         elif isinstance(results, dict):
-            formatted_results = []
-            for stock_name, dates in list(results.items())[:20]:
-                formatted_results.append(f"{stock_name}({len(dates)}회)")
-            final_answer = ', '.join(formatted_results)
+            if len(results) == 0:
+                # 빈 딕셔너리인 경우: 횟수 질문이면 "0번", 종목 질문이면 "없습니다"
+                if count_requested or "몇번" in state.get("user_query", ""):
+                    final_answer = "해당 기간 동안 0번의 크로스가 발생했습니다."
+                else:
+                    final_answer = "조건을 만족하는 종목이 없습니다."
+            else:
+                formatted_results = []
+                for stock_name, dates in list(results.items())[:20]:
+                    formatted_results.append(f"{stock_name}({len(dates)}회)")
+                final_answer = ', '.join(formatted_results)
         else:
-            final_answer = "조건을 만족하는 종목이 없습니다."
+            # results가 None이거나 다른 타입인 경우
+            if count_requested or (state.get("user_query") and "몇번" in state.get("user_query", "")):
+                final_answer = "해당 기간 동안 0번의 크로스가 발생했습니다."
+            else:
+                final_answer = "조건을 만족하는 종목이 없습니다."
     
     elif intent == "get_stocks_by_criteria":
         if state.get("satisfied_stocks"):

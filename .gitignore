@@ -1,1 +1,6 @@
 .env
+.Ds_Store
+temp/
+__pycache__/
+old_code/
+problems.md

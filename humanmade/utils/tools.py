@@ -1,5 +1,5 @@
 import yfinance as yf
-from typing import Optional, Tuple, List, Dict, Union
+from typing import Optional, Tuple, List, Dict, Union, Literal
 import pandas as pd
 import FinanceDataReader as fdr
 from datetime import timedelta, datetime
@@ -69,8 +69,63 @@ def execute_parallel_analysis(analysis_function, data_list: List, max_workers: i
     
     return results
 
-# ----------------------------단순 조회----------------------------
+def execute_parallel_analysis_with_timeout(analysis_function, data_list: List, max_workers: int = 20, timeout: int = 300) -> List:
+    """ Phase 2: 타임아웃이 있는 병렬 분석 실행 """
+    results = []
+    total_items = len(data_list)
+    completed_items = 0
+    
+    print(f"📊 총 {total_items}개 항목 분석 시작 (최대 {timeout}초 대기)")
+    
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_data = {
+                executor.submit(analysis_function, data): data for data in data_list
+            }
+            
+            for future in as_completed(future_to_data, timeout=timeout):
+                try:
+                    result = future.result(timeout=10)  # 개별 작업 타임아웃
+                    if result:
+                        results.append(result)
+                    
+                    completed_items += 1
+                    if completed_items % max(1, total_items // 10) == 0:  # 10% 간격으로 진행률 표시
+                        progress = (completed_items / total_items) * 100
+                        print(f"⏳ 진행률: {progress:.1f}% ({completed_items}/{total_items})")
+                        
+                except Exception as e:
+                    # KRX 점검 중 jsonDecodeError 대응
+                    if "JSON" in str(e) or "json" in str(e).lower():
+                        print(f"⚠️ 데이터 파싱 오류 (KRX 점검 중일 가능성): {e}")
+                    else:
+                        print(f"⚠️ 개별 작업 오류: {e}")
+                    completed_items += 1
+                    continue
+                    
+    except Exception as e:
+        if "timeout" in str(e).lower():
+            print(f"⏰ 타임아웃 발생: {timeout}초 초과. 현재까지 {len(results)}개 결과 수집")
+        else:
+            print(f"❌ 병렬 처리 중 전체 오류: {e}")
+    
+    print(f"✅ 분석 완료: {len(results)}개 결과 수집 (총 {completed_items}/{total_items} 처리)")
+    return results
 
+def safe_fdr_call(func, *args, **kwargs):
+    """ Phase 2: FDR 호출 시 KRX 점검 중 에러 처리 """
+    try:
+        return func(*args, **kwargs)
+    except Exception as e:
+        error_msg = str(e).lower()
+        if any(keyword in error_msg for keyword in ['json', 'decode', 'parse', '점검', 'maintenance']):
+            print(f"🚧 KRX 시스템 점검 중이거나 데이터 파싱 오류: {e}")
+            return None
+        else:
+            print(f"❌ FDR 호출 오류: {e}")
+            raise e
+
+# ----------------------------단순 조회----------------------------
 
 def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, float, float, int]]:
     """ 지정된 티커와 날짜의 주식 시가, 종가, 거래량 가져옴 """
@@ -124,7 +179,6 @@ def get_top_volume_stocks(date: str, top_n: int = 20, market: str = "KRX") -> Op
         print(f"거래량 조회 오류 발생: {e}")
         return None
 
-
 def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> Optional[int]:
     '''해당일 상승장/하락장 카운트'''
     df = fdr.StockListing(market, date)
@@ -152,26 +206,31 @@ def count_stocks_changes(date:str, market:str="KRX", condition:str="rising")-> O
     else:
         return down_count
 
+def top_n_by_change_rate(date: str, market: str = "KRX", direction: str = "rising", top_n: int = 5) -> List[str]:
+    """가장 많이 오르거나 내린 종목명을 반환한다."""
 
-def top_n_by_change_rate(df: pd.DataFrame, n: int, direction: str = "rising") -> List[Tuple[str, float]]:
-    """ 해당일 상승률/하락률률 topN """
-    # 사용할 컬럼명 고정
-    ratio_col = "ChangesRatio" if "ChangesRatio" in df.columns else "ChagesRatio"
+    # 1) 상장 목록 로드 (버전별로 date 인자 지원이 다를 수 있어 예외 처리)
+    try:
+        df = fdr.StockListing(market, date=date)
+    except TypeError:        # date 파라미터 없던 구버전 대비
+        df = fdr.StockListing(market)
+        if 'Date' in df.columns:
+            df = df[df['Date'] == date]
 
-    # 숫자형으로 변환 후 NaN 제거
-    df = df.copy()
-    df[ratio_col] = pd.to_numeric(df[ratio_col], errors="coerce")
-    df = df.dropna(subset=[ratio_col])
+    if 'ChagesRatio' not in df.columns:
+        raise ValueError("'ChagesRatio' 컬럼을 찾을 수 없습니다. FDR 버전을 확인하세요.")
 
-    # 정렬: 상승은 내림, 하락은 오름
-    ascending = (direction == "falling")
-    df_sorted = df.sort_values(ratio_col, ascending=ascending)
+    # 2) direction 값에 따라 정렬
+    direction = direction.lower()
+    if direction == "rising":
+        df_sorted = df.sort_values("ChagesRatio", ascending=False)
+    elif direction == "falling":
+        df_sorted = df.sort_values("ChagesRatio", ascending=True)
+    else:
+        raise ValueError("direction은 'rising' 또는 'falling'만 가능합니다.")
 
-    # 상위 n개, 튜플 리스트 반환
-    top = df_sorted.head(n)
-    return list(zip(top["Name"], top[ratio_col].round(2)))
-
-
+    # 3) top_n개 종목명만 반환
+    return df_sorted.head(top_n)["Name"].tolist()
 
 def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
     """ 전체 시장 거래대금 합계"""
@@ -191,16 +250,42 @@ def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
 
     return total_amount
 
-
-'''
-TODO:
-- 2025-06-23에 상승한 종목은 몇 개인가?
-- 2025-01-20에서 KOSPI에서 상승률 높은 종목 5개는?
-- 2024-07-15 KOSPI 지수는?
-- 2024-07-30 KOSPI 시장에서 상승한 종목 수는?
-- 2024-12-04 전체 시장 거래대금은?
-- 2025-02-15 KOSPI 시장에서 가장 비싼 종목은?
-'''
+def get_market_index(date: str, index_type: str = "KOSPI") -> Optional[float]:
+    """
+    지정된 날짜의 시장 지수(KOSPI/KOSDAQ) 종가를 조회합니다.
+    
+    Args:
+        date: 조회 날짜 (YYYY-MM-DD)
+        index_type: "KOSPI" 또는 "KOSDAQ"
+    
+    Returns:
+        지수 종가 값 또는 None
+    """
+    try:
+        # KOSPI: "^KS11", KOSDAQ: "^KQ11"
+        ticker_map = {
+            "KOSPI": "^KS11", 
+            "KOSDAQ": "^KQ11"
+        }
+        
+        ticker = ticker_map.get(index_type.upper())
+        if not ticker:
+            print(f"지원하지 않는 지수 타입입니다: {index_type}")
+            return None
+            
+        result = get_stock_ohlcv_at_date(ticker, date)
+        if result:
+            # (open, high, low, close, volume) 중 close만 반환
+            close_price = result[3]
+            print(f"{index_type} 지수 ({date}): {close_price:,.2f}")
+            return close_price
+        else:
+            print(f"{index_type} 지수 데이터를 찾을 수 없습니다 ({date})")
+            return None
+        
+    except Exception as e:
+        print(f"시장 지수 조회 오류: {e}")
+        return None
 
 # ----------------------------조건 검색----------------------------
 
@@ -265,7 +350,7 @@ def filter_by_volume(df: pd.DataFrame, min_val: Optional[int], max_val: Optional
         
     return df[conditions]['Name'].tolist()
 
-def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: Optional[float]) -> pd.DataFrame:
+def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: Optional[float], sort_by: str = None, limit: int = None) -> pd.DataFrame:
     """ 등락율 조건 검색 """
     conditions = pd.Series(True, index=df.index)
     
@@ -274,12 +359,31 @@ def filter_by_change_rate(df: pd.DataFrame, min_val: Optional[float], max_val: O
         
     if max_val is not None:
         conditions &= (df['ChagesRatio'] <= max_val)
+    
+    filtered_df = df[conditions]
+    
+    # 정렬 처리
+    if sort_by == 'desc':
+        # 등락률 내림차순 정렬 (상승률 높은 순)
+        filtered_df = filtered_df.sort_values('ChagesRatio', ascending=False)
+    elif sort_by == 'asc':
+        # 등락률 오름차순 정렬 (하락률 높은 순)
+        filtered_df = filtered_df.sort_values('ChagesRatio', ascending=True)
+    
+    # 개수 제한
+    if limit and limit > 0:
+        filtered_df = filtered_df.head(limit)
         
-    return df[conditions]['ChagesRatio'].tolist()
+    return filtered_df['Name'].tolist()
 
 # 위의 filter 함수들을 사용해 조건 검색
-def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwargs) -> Optional[list[str]]:
+def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", sort_by: str = None, **kwargs) -> Optional[list[str]]:
     """ 조건에 맞는 주식들 조회 """
+    # DEBUG: 함수 호출 인수 확인
+    print(f"🔍 [DEBUG] get_satisfied_stocks 호출됨:")
+    print(f"🔍 [DEBUG] date={date}, price_type={price_type}, market={market}")
+    print(f"🔍 [DEBUG] kwargs={kwargs}")
+    
     # TODO: validate_and_normalize_date(), get_stock_listing_safe() 공통 함수 사용으로 리팩토링 필요
     
     target_date = pd.to_datetime(date)
@@ -290,7 +394,17 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
         print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")
         target_date = today
 
-    stocks_df = fdr.StockListing(market, target_date.strftime('%Y-%m-%d'))
+    stocks_df = safe_fdr_call(fdr.StockListing, market, target_date.strftime('%Y-%m-%d'))
+    
+    if stocks_df is None:  # KRX 점검 중인 경우
+        print(f"🚧 {market} 시장 데이터를 조회할 수 없습니다. 나중에 다시 시도해주세요.")
+        return []
+    
+    # 데이터 타입 변환 (문자열을 숫자로)
+    numeric_columns = ['Open', 'High', 'Low', 'Close', 'Volume', 'ChagesRatio']
+    for col in numeric_columns:
+        if col in stocks_df.columns:
+            stocks_df[col] = pd.to_numeric(stocks_df[col], errors='coerce')
     
     filter_map = {
         'open': filter_by_open_price,
@@ -304,10 +418,88 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", **kwar
     filter_function = filter_map.get(price_type)
     
     if filter_function:
-        return filter_function(stocks_df, **kwargs)
+        min_val = kwargs.get('min_val')
+        max_val = kwargs.get('max_val')
+        limit = kwargs.get('limit')
+        
+        # change_rate의 경우 정렬 지원
+        if price_type == 'change_rate':
+            return filter_function(stocks_df, min_val, max_val, sort_by, limit)
+        else:
+            return filter_function(stocks_df, min_val, max_val)
     else:
         raise ValueError(f"지원하지 않는 price_type 입니다: {price_type}")
     
+def get_most_xx(date: str, pivot: str = "price", direction: str = "up", market: str = "KRX"):
+    """
+    지정된 날짜(date)와 시장(market)에서 특정 기준(pivot)으로 정렬했을 때,
+    가장 높은(direction="up") 또는 가장 낮은(direction="down") 종목을 찾습니다.
+
+    Args:
+        date (str): 조회할 날짜 (YYYY-MM-DD 형식).
+        pivot (str, optional): 정렬 기준. 
+            - "price": 종가 (기본값)
+            - "volume": 거래량
+            - "amount": 거래대금
+            - "marcap": 시가총액
+            - "changes_ratio": 등락률
+            - "changes": 전일 대비 변동폭
+        direction (str, optional): 정렬 방향. "up" (가장 높은 값) 또는 "down" (가장 낮은 값). 기본값은 "up".
+        market (str, optional): 시장 구분. "KRX", "KOSPI", "KOSDAQ" 등. 기본값은 "KRX".
+
+    Returns:
+        tuple: (종목명, 해당 값). 데이터가 없거나 오류 발생 시 (None, None).
+    """
+    # 1. 인자를 실제 데이터프레임 컬럼명으로 매핑합니다.
+    pivot_map = {
+        "price": "Close",
+        "volume": "Volume",
+        "amount": "Amount",
+        "marcap": "Marcap",
+        "changes_ratio": "ChagesRatio",
+        "changes": "Changes"
+    }
+
+    if pivot not in pivot_map:
+        raise ValueError(f"지원하지 않는 pivot 값입니다: {pivot}. 사용 가능한 값: {list(pivot_map.keys())}")
+
+    column_to_sort = pivot_map[pivot]
+
+    # 2. fdr.StockListing을 사용하여 주식 데이터를 가져옵니다.
+    try:
+        df = fdr.StockListing(market, date)
+        if df.empty:
+            return None, None
+    except Exception as e:
+        print(f"Error: 데이터를 가져오는 중 오류 발생: {e}")
+        return None, None
+
+    # 3. 데이터 타입을 숫자로 변환합니다. (문자열이 섞여 있을 경우 대비)
+    # 변환할 수 없는 값은 NaN(결측치)으로 만듭니다.
+    df[column_to_sort] = pd.to_numeric(df[column_to_sort], errors='coerce')
+    df['Volume'] = pd.to_numeric(df['Volume'], errors='coerce') # 거래량도 안전하게 변환
+
+    # 변환 실패로 NaN이 된 행은 분석에서 제외합니다.
+    df.dropna(subset=[column_to_sort, 'Volume'], inplace=True)
+    
+    # 4. 거래정지 종목 등을 제외하기 위해 거래량이 0보다 큰 종목만 필터링합니다.
+    df_filtered = df[df['Volume'] > 0].copy()
+    
+    if df_filtered.empty:
+        # print(f"Warning: {date}에 거래된 종목이 없습니다.")
+        return None, None
+    
+    # 5. direction에 따라 정렬 순서를 결정하고 데이터를 정렬합니다.
+    is_ascending = direction.lower() == "down"
+    sorted_df = df_filtered.sort_values(by=column_to_sort, ascending=is_ascending)
+
+    # 6. 정렬된 결과의 최상단 종목 정보(이름, 값)를 추출하여 반환합니다.
+    top_stock = sorted_df.iloc[0]
+    stock_name = top_stock['Name']
+    stock_value = top_stock[column_to_sort]
+
+    return stock_name, stock_value
+
 # ----------------------------시그널 감지----------------------------
 
 def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str = "KRX") -> Optional[Tuple[list[str]]]:
@@ -315,8 +507,12 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
     # TODO: get_stock_listing_safe(), execute_parallel_analysis() 공통 함수 사용으로 리팩토링 필요
     # TODO: validate_and_normalize_date() 사용 필요
 
-    # 종목 리스트 가져오기
-    all_stocks = fdr.StockListing(market)
+    # 종목 리스트 가져오기 (KRX 점검 대응)
+    all_stocks = safe_fdr_call(fdr.StockListing, market)
+    
+    if all_stocks is None:  # KRX 점검 중인 경우
+        print(f"🚧 {market} 시장 데이터를 조회할 수 없습니다. 나중에 다시 시도해주세요.")
+        return None
 
     # 날짜 설정
     end_date = pd.to_datetime(date)
@@ -325,8 +521,11 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
     # 병렬로 종목 데이터 수집
     def fetch_stock_rsi(code, name):
         try:
-            # FinanceDataReader로 데이터 가져오기
-            df = fdr.DataReader(code, start_date, end_date)
+            # FinanceDataReader로 데이터 가져오기 (KRX 점검 대응)
+            df = safe_fdr_call(fdr.DataReader, code, start_date, end_date)
+            
+            if df is None:  # KRX 점검 중인 경우
+                return None
 
             if len(df) < 14:
                 return None
@@ -352,24 +551,21 @@ def get_rsi_stocks_all(date: str, threshold: float, condition: str, market: str 
         except Exception as e:
             return None
 
-    # 병렬 처리
-    results = []
-    batch_size = 100  # 한 번에 처리할 종목 수
-
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        # 배치로 나누어 처리 (메모리 관리)
-        for i in range(0, len(all_stocks), batch_size):
-            batch = all_stocks.iloc[i:i+batch_size]
-
-            futures = {
-                executor.submit(fetch_stock_rsi, row['Code'], row['Name']): row['Code']
-                for _, row in batch.iterrows()
-            }
-
-            for future in as_completed(futures):
-                result = future.result()
-                if result:
-                    results.append(result)
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 RSI 분석을 시작합니다...")
+    
+    # 개별 종목 분석 함수를 래핑
+    def analyze_single_stock(row):
+        return fetch_stock_rsi(row['Code'], row['Name'])
+    
+    # 전체 종목 리스트를 타임아웃이 있는 병렬 처리로 실행
+    stock_rows = [row for _, row in all_stocks.iterrows()]
+    results = execute_parallel_analysis_with_timeout(
+        analyze_single_stock, 
+        stock_rows, 
+        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+        timeout=180      # 3분 타임아웃
+    )
 
     # 결과 정렬
     if condition == "overbought":
@@ -434,7 +630,7 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
     # 종목 로딩
     stock_df = fdr.StockListing(market)
     stock_df = stock_df[stock_df['Market'].notna()]
-    tickers = stock_df[['Code', 'Name'].to_dict('records')]
+    tickers = stock_df[['Code', 'Name']].to_dict('records')
 
     results = []
 
@@ -470,18 +666,15 @@ def get_moving_average_break(date: str, period: int = 20, market: str = 'KRX', t
             return None
         return None
 
-    # print(f"{market} 시장의 전체 {len(tickers)}개 종목에 대한 분석을 시작합니다")
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 이동평균선 돌파 분석을 시작합니다...")
     
-    # 병렬로 연산
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_to_stock = {executor.submit(analyze_stock, stock): stock for stock in tickers}
-        
-        for future in as_completed(future_to_stock):
-            result = future.result()
-            if result:
-                results.append(result)
-
-    print("분석이 완료되었습니다.")
+    results = execute_parallel_analysis_with_timeout(
+        analyze_stock, 
+        tickers, 
+        max_workers=max_workers,
+        timeout=180      # 3분 타임아웃
+    )
 
     # 돌파율 높은 순으로 정렬
     results = sorted(results, key=lambda x: x['pct_above_ma'], reverse=True)
@@ -564,12 +757,15 @@ def get_bollinger_band_touch(date: str, band_type: str = 'upper', period: int = 
             return None
         return None
 
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        futures = [executor.submit(check_bollinger_touch, stock) for stock in tickers]
-        for future in as_completed(futures):
-            result = future.result()
-            if result:
-                results.append(result)
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 볼린저 밴드 터치 분석을 시작합니다...")
+    
+    results = execute_parallel_analysis_with_timeout(
+        check_bollinger_touch, 
+        tickers, 
+        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+        timeout=180      # 3분 20초 타임아웃
+    )
 
     if band_type == 'upper':
         results.sort(key=lambda x: x['touch_ratio'], reverse=True)
@@ -605,8 +801,12 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
         조건 충족 종목 리스트 (simple: 종목명만, detailed: 포맷팅된 문자열)
     """
 
-    if threshold > 100:
-        threshold /= 100
+    if threshold is None:
+        threshold = 5.0
+    elif threshold > 100:
+        # 300% 증가 = 기존 + 300% = 400% = 4.0배
+        # threshold를 증가율에서 배수로 변환: (100% + threshold%) / 100%
+        threshold = (100 + threshold) / 100
 
     # 입력값 확인
     if change_type not in ['surge', 'plunge', 'both']:
@@ -685,14 +885,15 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
         
         return None
     
-    # 병렬 처리
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        futures = [executor.submit(analyzed_volume_change, stock) for stock in tickers]
-        
-        for future in as_completed(futures):
-            result = future.result()
-            if result:
-                results.append(result)
+    # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+    print("📊 거래량 변화 분석을 시작합니다...")
+    
+    results = execute_parallel_analysis_with_timeout(
+        analyzed_volume_change, 
+        tickers, 
+        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+        timeout=180      # 3분 타임아웃
+    )
                 
     if change_type == 'surge':
         results.sort(key=lambda x: x['change_ratio'], reverse=True)
@@ -715,7 +916,6 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
             )
         return formatted_results
         
-
 def find_crosses_for_stock(
     code: str,
     name: str,
@@ -856,38 +1056,215 @@ def detect_moving_average_cross(
         all_stocks = all_stocks[all_stocks['Market'].isin(['KOSPI', 'KOSDAQ'])]
         tickers = all_stocks[['Code', 'Name']].to_dict('records')
 
+        # Phase 2: 타임아웃이 있는 병렬 처리로 교체
+        print("📊 이동평균 크로스 분석을 시작합니다...")
+        
+        def analyze_cross_for_stock(stock):
+            try:
+                results = find_crosses_for_stock(stock['Code'], stock['Name'], start_dt, end_dt, short_period, long_period, cross_type)
+                return results if results else []
+            except Exception:
+                return []
+        
+        # 모든 결과를 flat list로 수집
+        all_results_list = execute_parallel_analysis_with_timeout(
+            analyze_cross_for_stock, 
+            tickers, 
+            max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
+            timeout=240      # 4분 타임아웃
+        )
+        
+        # 중첩 리스트를 평탄화
         all_results = []
-        with ThreadPoolExecutor(max_workers=20) as executor:
-            future_to_stock = {
-                executor.submit(find_crosses_for_stock, stock['Code'], stock['Name'], start_dt, end_dt, short_period, long_period, cross_type): stock
-                for stock in tickers
-            }
+        for result_list in all_results_list:
+            if isinstance(result_list, list):
+                all_results.extend(result_list)
+            elif result_list:  # 단일 결과인 경우
+                all_results.append(result_list)
 
-            for future in as_completed(future_to_stock):
-                try:
-                    results = future.result()
-                    if results:
-                        all_results.extend(results)
-                except Exception:
-                    pass
-
-        all_results.sort(key=lambda x: x['date'])
+        # 결과가 있는 경우에만 정렬 수행
+        if all_results:
+            try:
+                # 유효한 딕셔너리 결과만 필터링
+                valid_results = [r for r in all_results if isinstance(r, dict) and 'date' in r and 'name' in r]
+                if valid_results:
+                    valid_results.sort(key=lambda x: x['date'])
+                    all_results = valid_results
+                    print(f"✅ 분석 완료: {len(all_results)}개 종목에서 크로스 발견")
+                else:
+                    print("✅ 분석 완료: 유효한 크로스 결과 없음")
+                    all_results = []
+            except Exception as e:
+                print(f"❌ 결과 정렬 중 오류: {e}")
+                all_results = []
 
         if output_format == 'simple':
-            result_dict = defaultdict(list)
-            for r in all_results:
-                result_dict[r['name']].append(r['date'])
-            return dict(result_dict)
+            if all_results:
+                result_dict = defaultdict(list)
+                for r in all_results:
+                    if isinstance(r, dict) and 'name' in r and 'date' in r:
+                        result_dict[r['name']].append(r['date'])
+                return dict(result_dict)
+            else:
+                return {}
         else:
-            return all_results
+            return all_results if all_results else []
 
-'''
-TODO:
-- [ ] 2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘
-- [ ] 2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘
-- [ ] 2025-03-05에 볼린저 밴드 하단/상단에 터치한 종목을 알려줘
-- [X] 2025-03-10에 종가가 20일 이동평균보다 10% 이상 높은 종목을 알려줘
-- [ ] 현대백화점에서 2024-06-01부터 2025-06-30까지 골든크로스가 몇번 발생했어?
-- [ ] 디에이치엑스컴퍼니이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?
-- [ ] 2025-02-10부터 2025-03-12까지 데드크로스가 발생한 종목을 알려줘
-'''
+# ----------------------------Phase 3 함수들----------------------------
+
+def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
+    """
+    지정된 날짜의 전체 시장 거래대금 합계를 조회합니다.
+    
+    Args:
+        date: 조회 날짜 (YYYY-MM-DD)
+        market: 시장 ("KRX", "KOSPI", "KOSDAQ")
+    
+    Returns:
+        전체 거래대금 합계 (원) 또는 None
+    """
+    try:
+        print(f"📊 {date} {market} 시장 거래대금을 조회합니다...")
+        
+        target_date = validate_and_normalize_date(date)
+        
+        # safe_fdr_call을 사용하여 주식 리스트 조회
+        try:
+            if market == "KRX":
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KRX'))
+            elif market == "KOSPI":
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KOSPI'))
+            elif market == "KOSDAQ":
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KOSDAQ'))
+            else:
+                stock_df = safe_fdr_call(lambda: fdr.StockListing('KRX'))
+                
+            if stock_df is None or stock_df.empty:
+                print("❌ 주식 리스트 조회 실패")
+                return None
+                
+        except Exception as e:
+            print(f"❌ 주식 리스트 조회 오류: {e}")
+            return None
+        
+        # 거래대금 합계 계산을 위한 병렬 처리
+        stock_df = stock_df[stock_df['Market'].notna()]
+        tickers = stock_df[['Code', 'Name']].to_dict('records')
+        
+        def get_stock_trading_amount(stock):
+            ticker = stock['Code']
+            try:
+                # safe_fdr_call을 사용하여 개별 종목 데이터 조회
+                stock_data = safe_fdr_call(lambda: fdr.DataReader(ticker, target_date.strftime('%Y-%m-%d'), target_date.strftime('%Y-%m-%d')))
+                
+                if stock_data is not None and not stock_data.empty and target_date.strftime('%Y-%m-%d') in stock_data.index.astype(str):
+                    row = stock_data.loc[target_date.strftime('%Y-%m-%d')]
+                    close_price = row['Close']
+                    volume = row['Volume']
+                    # 거래대금 = 종가 × 거래량
+                    trading_amount = close_price * volume
+                    return trading_amount
+                return 0
+            except Exception as e:
+                # print(f"종목 {ticker} 거래대금 조회 실패: {e}")
+                return 0
+        
+        # 병렬 처리로 모든 종목의 거래대금 계산
+        trading_amounts = execute_parallel_analysis_with_timeout(
+            get_stock_trading_amount,
+            tickers,
+            max_workers=20,
+            timeout=300  # 5분 타임아웃
+        )
+        
+        total_amount = sum(amount for amount in trading_amounts if amount and amount > 0)
+        
+        print(f"✅ 총 거래대금: {total_amount:,.0f}원 ({total_amount/100000000:,.1f}억원)")
+        
+        return total_amount
+        
+    except Exception as e:
+        print(f"거래대금 조회 오류: {e}")
+        return None
+
+def get_stocks_by_multiple_criteria(
+    date: str, 
+    criteria_list: List[Dict], 
+    market: str = "KRX"
+) -> Optional[List[str]]:
+    """
+    여러 조건을 동시에 만족하는 종목을 찾습니다.
+    
+    Args:
+        date: 조회 날짜
+        criteria_list: 조건 리스트 
+            [
+                {"type": "change_rate", "min_val": 5},  # 등락률 5% 이상
+                {"type": "volume_change", "threshold": 300}  # 거래량 300% 이상
+            ]
+        market: 시장
+    
+    Returns:
+        조건을 모두 만족하는 종목 리스트
+    """
+    try:
+        print(f"📊 복합 조건 검색을 시작합니다... ({len(criteria_list)}개 조건)")
+        
+        all_stocks = set()
+        first_criteria = True
+        
+        for i, criteria in enumerate(criteria_list):
+            print(f"🔍 조건 {i+1}: {criteria}")
+            
+            if criteria["type"] == "change_rate":
+                stocks = get_satisfied_stocks(
+                    date, "change_rate", market, 
+                    min_val=criteria.get("min_val"), 
+                    max_val=criteria.get("max_val")
+                )
+            elif criteria["type"] == "volume_change":
+                stocks = get_volume_change_stocks(
+                    date, 
+                    period=1, 
+                    change_type="surge", 
+                    threshold=criteria.get("threshold", 300),
+                    market=market
+                )
+            elif criteria["type"] == "volume":
+                stocks = get_satisfied_stocks(
+                    date, "volume", market,
+                    min_val=criteria.get("min_val"),
+                    max_val=criteria.get("max_val")
+                )
+            elif criteria["type"] == "close":
+                stocks = get_satisfied_stocks(
+                    date, "close", market,
+                    min_val=criteria.get("min_val"),
+                    max_val=criteria.get("max_val")
+                )
+            else:
+                print(f"⚠️ 지원하지 않는 조건 타입: {criteria['type']}")
+                continue
+            
+            if stocks:
+                stock_set = set(stocks)
+                print(f"✅ 조건 {i+1} 만족 종목: {len(stock_set)}개")
+                
+                if first_criteria:
+                    all_stocks = stock_set
+                    first_criteria = False
+                else:
+                    all_stocks = all_stocks.intersection(stock_set)
+                    print(f"🔗 교집합 결과: {len(all_stocks)}개")
+            else:
+                print(f"❌ 조건 {i+1}을 만족하는 종목이 없습니다.")
+                return []  # 하나라도 조건 만족 종목이 없으면 빈 리스트
+        
+        result = list(all_stocks)
+        print(f"✅ 최종 복합 조건 만족 종목: {len(result)}개")
+        
+        return result
+        
+    except Exception as e:
+        print(f"복합 조건 검색 오류: {e}")
+        return None

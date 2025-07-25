@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.state import CompiledStateGraph
-
+import json
 from .utils.state import AgentState
 from .utils import nodes, intent_parser
 
@@ -22,6 +22,16 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     workflow.add_node("get_bollinger_band_touch", nodes.get_bollinger_band_touch_node)
     workflow.add_node("get_volume_change_stocks", nodes.get_volume_change_stocks_node)
     workflow.add_node("detect_moving_average_cross", nodes.detect_moving_average_cross_node)
+    workflow.add_node("get_stocks_by_criteria", nodes.get_stocks_by_criteria_node)
+    
+    # Phase 1: 새로운 노드들 추가
+    workflow.add_node("get_stock_count", nodes.get_stock_count_node)
+    workflow.add_node("get_market_index", nodes.get_market_index_node)
+    
+    # Phase 3: 새로운 노드들 추가
+    workflow.add_node("get_market_trading_amount", nodes.get_market_trading_amount_node)
+    workflow.add_node("get_extreme_stock", nodes.get_extreme_stock_node)
+    workflow.add_node("get_stocks_by_multiple_criteria", nodes.get_stocks_by_multiple_criteria_node)
     
     workflow.add_node("generate_response", nodes.generate_response_node)
 
@@ -46,6 +56,18 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
             return "get_volume_change_stocks"
         elif intent == "detect_moving_average_cross":
             return "detect_moving_average_cross"
+        elif intent == "get_stocks_by_criteria":
+            return "get_stocks_by_criteria"
+        elif intent == "get_stock_count":
+            return "get_stock_count"
+        elif intent == "get_market_index":
+            return "get_market_index"
+        elif intent == "get_market_trading_amount":
+            return "get_market_trading_amount"
+        elif intent == "get_extreme_stock":
+            return "get_extreme_stock"
+        elif intent == "get_stocks_by_multiple_criteria":
+            return "get_stocks_by_multiple_criteria"
         
         else:
             return "generate_response"
@@ -61,6 +83,14 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
             "get_bollinger_band_touch": "get_bollinger_band_touch",
             "get_volume_change_stocks": "get_volume_change_stocks",
             "detect_moving_average_cross": "detect_moving_average_cross",
+            "get_stocks_by_criteria": "get_stocks_by_criteria",
+            # Phase 1: 새로운 노드 경로들 추가
+            "get_stock_count": "get_stock_count",
+            "get_market_index": "get_market_index",
+            # Phase 3: 새로운 노드 경로들 추가
+            "get_market_trading_amount": "get_market_trading_amount",
+            "get_extreme_stock": "get_extreme_stock",
+            "get_stocks_by_multiple_criteria": "get_stocks_by_multiple_criteria",
             
             "generate_response": "generate_response"
         }
@@ -74,6 +104,14 @@ def create_stock_agent_workflow() -> CompiledStateGraph:
     workflow.add_edge("get_bollinger_band_touch", "generate_response")
     workflow.add_edge("get_volume_change_stocks", "generate_response")
     workflow.add_edge("detect_moving_average_cross", "generate_response")
+    workflow.add_edge("get_stocks_by_criteria", "generate_response")
+    # Phase 1: 새로운 노드들에서 응답 생성으로 이동
+    workflow.add_edge("get_stock_count", "generate_response")
+    workflow.add_edge("get_market_index", "generate_response")
+    # Phase 3: 새로운 노드들에서 응답 생성으로 이동
+    workflow.add_edge("get_market_trading_amount", "generate_response")
+    workflow.add_edge("get_extreme_stock", "generate_response")
+    workflow.add_edge("get_stocks_by_multiple_criteria", "generate_response")
     
     # 응답 생성 끝나면 workflow 종료
     workflow.add_edge("generate_response", END)
@@ -92,6 +130,49 @@ def run_stock_agent(user_query: str) -> str:
     final_state = stock_agent_app.invoke(initial_state)
     
     return final_state.get("final_answer", "오류가 발생하여 답변을 생성하지 못했습니다.")
+
+# ----------------------------Cloud Functions 핸들러----------------------------
+def handler(event, context):
+    """
+    API Gateway로부터의 요청을 처리하는 핸들러 함수.
+    """
+    # Cloud Functions 환경에서는 .env 파일 대신 환경 변수를 직접 사용합니다.
+    # load_dotenv() # 이 줄은 더 이상 필요 없습니다.
+    
+    try:
+        # API Gateway를 통해 전달된 body는 JSON 문자열 형태일 수 있습니다.
+        if isinstance(event, str):
+            body = json.loads(event)
+        else:
+            body = event
+
+        user_query = body.get('query') or body.get('question')
+
+        if not user_query:
+            return {
+                'statusCode': 400,
+                'body': json.dumps({'error': 'query가 필요합니다.'})
+            }
+
+        # 에이전트 실행
+        final_answer = run_stock_agent(user_query)
+
+        # 성공 응답 반환
+        return {
+            'statusCode': 200,
+            'body': json.dumps({'response': final_answer}, ensure_ascii=False)
+        }
+
+    except Exception as e:
+        # 에러 처리
+        import traceback
+        error_message = traceback.format_exc()
+        print(error_message) # 로그에 에러 기록
+        return {
+            'statusCode': 500,
+            'body': json.dumps({'error': str(e)})
+        }
+        
 
 # ----------------------------메인 실행부----------------------------
 

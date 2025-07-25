@@ -42,10 +42,38 @@ class AgentState(TypedDict):
     volume_change_stocks: Optional[List[str]] # 거래량 변화 종목들
     stock_data: Optional[dict] # 상세 주가 정보 (OHLCV + 지표)
     filtered_stocks: Optional[List[str]] # 조건 만족 종목들
+    satisfied_stocks: Optional[List[str]] # get_stocks_by_criteria 결과 종목들
     market_stats: Optional[dict]  # 시장 통계 정보 e.g. "오늘 시장 어때?" 정보들
     ma_break_stocks: Optional[List[str]]
     bollinger_touch_stocks: Optional[List[str]]
     error_message: Optional[str]
+    min_val: Optional[float]
+    max_val: Optional[float]
+    criteria_price_type: Optional[str]
+    
+    # Phase 1 추가 필드들 - 개수 인식
+    count_requested: Optional[bool]
+    specific_count: Optional[int] 
+    stock_count: Optional[int]
+    total_count: Optional[int]
+    
+    # Phase 1 추가 필드들 - KOSPI 지수
+    index_type: Optional[str]  # "KOSPI" 또는 "KOSDAQ"
+    market_index_value: Optional[float]  # 지수 값
+    
+    # Phase 1 추가 필드들 - 거래대금
+    trading_amount: Optional[float]  # 전체 거래대금 (원)
+    trading_amount_billion: Optional[float]  # 거래대금 (억원)
+    
+    # Phase 1 추가 필드들 - 극값 종목
+    extreme_type: Optional[str]  # "highest" 또는 "lowest"
+    extreme_criteria: Optional[str]  # "price", "volume", "change_rate" 등
+    extreme_stock_name: Optional[str]  # 극값 종목명
+    extreme_stock_value: Optional[float]  # 극값
+    
+    # Phase 3 추가 필드들 - 복합 조건
+    criteria_list: Optional[List[dict]]  # 복합 조건 리스트
+    multiple_criteria_stocks: Optional[List[str]]  # 복합 조건 만족 종목들
     
     # 최종 응답
     final_answer: str

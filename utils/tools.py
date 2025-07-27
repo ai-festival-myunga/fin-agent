@@ -406,6 +406,12 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", sort_b
         if col in stocks_df.columns:
             stocks_df[col] = pd.to_numeric(stocks_df[col], errors='coerce')
     
+    # NaN 값 제거 및 디버깅 로그 추가
+    original_count = len(stocks_df)
+    stocks_df = stocks_df.dropna(subset=['ChagesRatio'])
+    valid_count = len(stocks_df)
+    print(f"🔍 [DEBUG] 데이터 정제: {original_count}개 → {valid_count}개 (ChagesRatio NaN 제거)")
+    
     filter_map = {
         'open': filter_by_open_price,
         'high': filter_by_high_price,

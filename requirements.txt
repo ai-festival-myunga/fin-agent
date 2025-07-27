@@ -5,4 +5,8 @@ python-dotenv
 yfinance
 finance-datareader
 pandas
+numpy<2.0.0 
 pandas-ta
+fastapi
+uvicorn[standard]
+setuptools

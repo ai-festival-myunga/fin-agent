@@ -1,0 +1,21 @@
+# macOS 시스템 파일
+.DS_Store
+
+# Python 캐시 파일
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# 가상 환경 폴더
+.venv/
+venv/
+env/
+
+# 기타
+.git/
+.vscode/
+
+.gitignore
+.README.md
+.env

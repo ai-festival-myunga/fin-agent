@@ -105,7 +105,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
         - `threshold_percent`: (Number) `get_volume_change_stocks` 의도일 때만 사용. 거래량 증가율 기준 (예: 300 = 300% 증가).
         - `period`: (Number) 이동평균선 또는 볼린저밴드 기간. 언급 없으면 20.
         - `band_type`: (String) `get_bollinger_band_touch` 의도일 때만 사용. "upper" 또는 "lower". 언급 없으면 "upper".
-        - `change_type`: (String) `get_volume_change_stocks` 의도일 때만 사용. "surge" (급등), "plunge" (급락), "both" (모두). 언급 없으면 "surge".
+        - `change_type`: (String) `get_volume_change_stocks` 의도일 때만 사용. "surge" (급등/증가), "plunge" (급락/감소), "both" (모두). "증가/급증/늘어남" → "surge", "감소/급락/줄어듦" → "plunge", 명시 없으면 "surge".
         - `threshold`: (Number) 돌파 또는 터치 기준값.
         - `start_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 시작 날짜 (YYYY-MM-DD).
         - `end_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 종료 날짜 (YYYY-MM-DD).
@@ -149,6 +149,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
             return "get_extreme_stock"
         elif any(keyword in user_query for keyword in ['이면서', '그리고', '동시에', '모두 만족']) and ('이상' in user_query or '이하' in user_query):
             return "get_stocks_by_multiple_criteria"
+        elif any(keyword in user_query for keyword in ['증가한', '급증한', '늘어난', '오른']):
+            return "get_volume_change_stocks"
         return None
 
     # 키워드 기반 사전 판단 시도

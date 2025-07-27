@@ -804,9 +804,9 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
     if threshold is None:
         threshold = 5.0
     elif threshold > 100:
-        # 300% 증가 = 기존 + 300% = 400% = 4.0배
-        # threshold를 증가율에서 배수로 변환: (100% + threshold%) / 100%
-        threshold = (100 + threshold) / 100
+        # 300% 증가 = 원래 거래량의 3배 (300% = 3.0배)
+        # threshold를 증가율에서 배수로 변환: threshold% / 100%
+        threshold = threshold / 100
 
     # 입력값 확인
     if change_type not in ['surge', 'plunge', 'both']:

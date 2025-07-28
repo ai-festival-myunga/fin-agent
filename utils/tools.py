@@ -127,6 +127,21 @@ def safe_fdr_call(func, *args, **kwargs):
 
 # ----------------------------단순 조회----------------------------
 
+def format_ticker_for_yfinance(ticker: str, market: str = "KOSPI") -> str:
+    """yfinance 사용 시 필요한 .KS/.KQ 접미사를 추가하는 함수"""
+    if not ticker or ticker == "없음":
+        return ticker
+    
+    # 이미 접미사가 있으면 그대로 반환
+    if ticker.endswith(('.KS', '.KQ')):
+        return ticker
+    
+    # 시장에 따라 접미사 추가
+    if market == "KOSDAQ":
+        return f"{ticker}.KQ"
+    else:  # 기본값: KOSPI
+        return f"{ticker}.KS"
+
 def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, float, float, float, int]]:
     """ 지정된 티커와 날짜의 주식 시가, 종가, 거래량 가져옴 """
     
@@ -135,8 +150,9 @@ def get_stock_ohlcv_at_date(ticker: str, date: str) -> Optional[Tuple[float, flo
         target_date = validate_and_normalize_date(date)
         today = pd.Timestamp.now()
             
-        # yfinance 조회
-        stocks_df = yf.Ticker(ticker)
+        # yfinance 조회 (한국 주식용 티커 형식 변환)
+        yf_ticker = format_ticker_for_yfinance(ticker)
+        stocks_df = yf.Ticker(yf_ticker)
         
         if target_date >= today:
             # 최신 또는 미래 날짜인 경우
@@ -598,7 +614,9 @@ def get_one_moving_average(ticker: str, date: str, period: int) -> Optional[floa
         # 시간을 제외한 '오늘 날짜'와 비교하기 위해 정규화합니다.
         today = pd.to_datetime(pd.Timestamp.now().date())
         
-        stocks = yf.Ticker(ticker)
+        # yfinance 조회 (한국 주식용 티커 형식 변환)
+        yf_ticker = format_ticker_for_yfinance(ticker)
+        stocks = yf.Ticker(yf_ticker)
 
         if target_date > today:
             print(f"Info: {date}는 미래 날짜입니다. 가장 최근 거래일 데이터를 사용합니다.")

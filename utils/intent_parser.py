@@ -1,14 +1,46 @@
 import os
 import re
 import json
+import requests
 from datetime import datetime, timedelta
 from typing import Optional
 import pandas as pd
-from langchain_naver import ChatClovaX
-from langchain_core.messages import HumanMessage
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from .state import AgentState
 from .tools import get_n_business_days_ago
+
+class CompletionExecutor:
+    """CLOVA Studio 파인튜닝 모델 호출을 위한 클래스"""
+    def __init__(self, host, api_key, request_id, task_id):
+        self._host = host
+        self._api_key = api_key
+        self._request_id = request_id
+        self._task_id = task_id
+
+    def execute(self, completion_request):
+        """파인튜닝된 모델에 요청을 보내고 응답을 받는 메소드"""
+        headers = {
+            'Authorization': self._api_key,
+            'X-NCP-CLOVASTUDIO-REQUEST-ID': self._request_id,
+            'Content-Type': 'application/json; charset=utf-8',
+            'Accept': 'application/json'  # streaming 대신 일반 JSON 응답
+        }
+
+        try:
+            response = requests.post(
+                f"{self._host}/v2/tasks/{self._task_id}/chat-completions",
+                headers=headers, 
+                json=completion_request,
+                timeout=30
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.exceptions.RequestException as e:
+            print(f"❌ CLOVA Studio API 호출 실패: {e}")
+            return None
 
 def fix_cross_type_by_keywords(user_query: str, cross_type: str) -> str:
     """사용자 질문에서 골든크로스/데드크로스 키워드를 기반으로 cross_type을 보정"""
@@ -20,11 +52,12 @@ def fix_cross_type_by_keywords(user_query: str, cross_type: str) -> str:
 
 # ----------------------------LLM 설정----------------------------
 def get_clova_llm():
-    """ CLOVA X 인스턴스 생성 """
-    return ChatClovaX(
-        api_key = os.getenv("CLOVA_API_KEY"),
-        model="HCX-003",
-        temperature=0.1
+    """ CLOVA Studio 파인튜닝 모델 인스턴스 생성 """
+    return CompletionExecutor(
+        host='https://clovastudio.stream.ntruss.com',
+        api_key=f'Bearer {os.getenv("CLOVA_API_KEY")}',
+        request_id=os.getenv("CLOVA_REQUEST_ID", "765622ca5f7b4d5abcd78de9cacea0df"),
+        task_id="hayk2i59"  # 파인튜닝된 모델 ID
     )
     
 # ----------------------------LLM 이용 날짜 계산----------------------------
@@ -36,13 +69,27 @@ def calculate_date_with_llm(user_query: str) -> str:
     llm = get_clova_llm()
     
     prompt = f"""사용자 질문 '{user_query}'에서 날짜를 찾아서 YYYY-MM-DD 형식으로 알려줘. '오늘'은 {datetime.now().strftime('%Y-%m-%d')}이야. 없으면 '없음'이라고만 답해."""
-    response = llm.invoke([HumanMessage(content=prompt)])
-    extracted_date = response.content.strip()
     
-    # YYYY-MM-DD 형식인지 간단히 확인
-    if re.match(r'\d{4}-\d{2}-\d{2}', extracted_date):
-        print(f"🤖 LLM이 계산한 날짜: {extracted_date}")
-        return extracted_date
+    request_data = {
+        'messages': [{"role": "user", "content": prompt}],
+        'topP': 0.8,
+        'topK': 0,
+        'maxTokens': 100,
+        'temperature': 0.1,
+        'repeatPenalty': 1,
+        'stopBefore': [],
+        'includeAiFilters': False
+    }
+    
+    response = llm.execute(request_data)
+    if response and 'result' in response and 'message' in response['result']:
+        extracted_date = response['result']['message']['content'].strip()
+        
+        # YYYY-MM-DD 형식인지 간단히 확인
+        if re.match(r'\d{4}-\d{2}-\d{2}', extracted_date):
+            print(f"🤖 LLM이 계산한 날짜: {extracted_date}")
+            return extracted_date
+    
     return "없음"
 
 # ----------------------------LLM 이용 의도 분석----------------------------
@@ -168,8 +215,23 @@ def parse_intent_with_llm(user_query: str) -> dict:
 
     try:
         llm = get_clova_llm()
-        response = llm.invoke([HumanMessage(content=intent_extraction_prompt)])
-        response_content = response.content
+        
+        request_data = {
+            'messages': [{"role": "user", "content": intent_extraction_prompt}],
+            'topP': 0.8,
+            'topK': 0,
+            'maxTokens': 1000,
+            'temperature': 0.1,
+            'repeatPenalty': 1,
+            'stopBefore': [],
+            'includeAiFilters': False
+        }
+        
+        response = llm.execute(request_data)
+        if not response or 'result' not in response or 'message' not in response['result']:
+            raise ValueError("LLM 응답 형식이 올바르지 않습니다.")
+            
+        response_content = response['result']['message']['content']
         
         print(f"🔍 LLM 응답 원본: {response_content}")
 

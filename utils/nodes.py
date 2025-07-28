@@ -177,9 +177,22 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     """ 골든크로스/데드크로스를 분석하는 노드 """
     print("📊 이동평균 크로스 분석을 시작합니다. 잠시만 기다려주세요...")
     
+
+    # --- START: 수정된 날짜 처리 로직 ---
     start_date = state.get("start_date")
-    end_date = state.get("end_date", state.get("date"))
-    
+    end_date = state.get("end_date")
+
+    # 만약 start_date가 지정되지 않았다면, 이전 단계에서 정규표현식으로
+    # 추출된 일반 'date' 값을 사용합니다.
+    if start_date is None:
+        start_date = state.get("date")
+
+    # 만약 end_date가 지정되지 않았다면, 단일 날짜 조회를 의미합니다.
+    # 이 경우 end_date를 start_date와 동일하게 설정하여 버그를 방지합니다.
+    if end_date is None:
+        end_date = start_date
+    # --- END: 수정된 날짜 처리 로직 ---
+
     # Phase 2: ticker 처리 개선
     ticker = state.get("ticker")
     if ticker == "없음" or not ticker:
@@ -187,28 +200,37 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     elif ticker and ticker.endswith(".KS"):
         ticker = ticker[:-3]  # .KS 제거
         print(f"🔧 .KS 제거: {ticker}")
-    
+
     company_name = state.get("company_name")
     if company_name == "없음" or not company_name:
         company_name = None
+
+    # short_period와 long_period는 None일 수 있으므로 안전한 기본값 설정
+    short_period = state.get("short_period") or 5
+    long_period = state.get("long_period") or 20
+    market = state.get("market") or "KRX"
+    cross_type = state.get("cross_type") or "both"
+    output_format = state.get("output_format") or "simple"
+    count_requested = state.get("count_requested") or False
     
-    short_period = state.get("short_period", 5)
-    long_period = state.get("long_period", 20)
-    market = state.get("market", "KRX")
-    cross_type = state.get("cross_type", "both")
-    output_format = state.get("output_format", "simple")
-    count_requested = state.get("count_requested", False)
+    print(f"🔍 [DEBUG] nodes.py에서 설정된 값들:")
+    print(f"  - short_period: {short_period} (원본: {state.get('short_period')})")
+    print(f"  - long_period: {long_period} (원본: {state.get('long_period')})")
+    print(f"  - market: {market}")
+    print(f"  - cross_type: {cross_type}")
+    print(f"  - output_format: {output_format}")
+    print(f"  - count_requested: {count_requested}")
     
+    print(f"🔍 [DEBUG] nodes.py에서 가져온 cross_type: {cross_type}")
+    print(f"🔍 [DEBUG] tools.py로 전달할 cross_type: {cross_type}")
+
     # 단일 종목에 대한 횟수 질문인 경우 count 모드로 처리
     if count_requested and (ticker or company_name):
         output_format = "count"
-    
-    if not start_date:
-        start_date = state.get("date")
-    
-    if not end_date:
-        end_date = start_date
-    
+
+    print(f"🔍 [DEBUG] 날짜 범위: {start_date} ~ {end_date}")
+    print(f"🔍 [DEBUG] State - start_date: {state.get('start_date')}, end_date: {state.get('end_date')}")
+
     try:
         results = tools.detect_moving_average_cross(
             start_date=start_date,
@@ -221,7 +243,8 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             cross_type=cross_type,
             output_format=output_format
         )
-        
+
+
         if results is not None:
             # 결과 타입에 따라 다른 메시지 표시
             if isinstance(results, int):
@@ -232,7 +255,7 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
                 print(f"✅ 분석 완료: {len(results)}개 종목 분석")
             else:
                 print("✅ 분석 완료")
-                
+
             state.update({
                 "cross_analysis_results": results,
                 "success": True,
@@ -251,7 +274,7 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             "success": False,
             "step": "cross_analysis_error"
         })
-    
+
     return state
 
 def get_stocks_by_criteria_node(state: AgentState) -> AgentState:
@@ -611,6 +634,7 @@ def generate_response_node(state: AgentState) -> AgentState:
     elif intent == "detect_moving_average_cross":
         results = state.get("cross_analysis_results")
         count_requested = state.get("count_requested", False)
+        
         
         if isinstance(results, int):
             final_answer = f"해당 기간 동안 {results}번의 크로스가 발생했습니다."

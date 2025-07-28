@@ -77,6 +77,11 @@ class AgentState(TypedDict):
     criteria_list: Optional[List[dict]]  # 복합 조건 리스트
     multiple_criteria_stocks: Optional[List[str]]  # 복합 조건 만족 종목들
     
+    # 이동평균 크로스 분석 필드들
+    short_period: Optional[int]  # 단기 이동평균 기간 (기본값: 5)
+    long_period: Optional[int]   # 장기 이동평균 기간 (기본값: 20)
+    cross_type: Optional[str]    # 크로스 타입: "golden", "dead", "both"
+    
     # 이동평균 크로스 분석 결과
     cross_analysis_results: Optional[Union[List, Dict, int]]  # 크로스 분석 결과
     

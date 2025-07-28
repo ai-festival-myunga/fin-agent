@@ -205,12 +205,24 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     if company_name == "없음" or not company_name:
         company_name = None
 
-    short_period = state.get("short_period", 5)
-    long_period = state.get("long_period", 20)
-    market = state.get("market", "KRX")
-    cross_type = state.get("cross_type", "both")
-    output_format = state.get("output_format", "simple")
-    count_requested = state.get("count_requested", False)
+    # short_period와 long_period는 None일 수 있으므로 안전한 기본값 설정
+    short_period = state.get("short_period") or 5
+    long_period = state.get("long_period") or 20
+    market = state.get("market") or "KRX"
+    cross_type = state.get("cross_type") or "both"
+    output_format = state.get("output_format") or "simple"
+    count_requested = state.get("count_requested") or False
+    
+    print(f"🔍 [DEBUG] nodes.py에서 설정된 값들:")
+    print(f"  - short_period: {short_period} (원본: {state.get('short_period')})")
+    print(f"  - long_period: {long_period} (원본: {state.get('long_period')})")
+    print(f"  - market: {market}")
+    print(f"  - cross_type: {cross_type}")
+    print(f"  - output_format: {output_format}")
+    print(f"  - count_requested: {count_requested}")
+    
+    print(f"🔍 [DEBUG] nodes.py에서 가져온 cross_type: {cross_type}")
+    print(f"🔍 [DEBUG] tools.py로 전달할 cross_type: {cross_type}")
 
     # 단일 종목에 대한 횟수 질문인 경우 count 모드로 처리
     if count_requested and (ticker or company_name):
@@ -232,14 +244,6 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             output_format=output_format
         )
 
-        # --- 결과 디버깅 로그 ---
-        print(f"🔍 [RESULT DEBUG] tools.detect_moving_average_cross 반환값:")
-        print(f"🔍 [RESULT DEBUG] - 타입: {type(results)}")
-        print(f"🔍 [RESULT DEBUG] - is None: {results is None}")
-        print(f"🔍 [RESULT DEBUG] - 길이: {len(results) if hasattr(results, '__len__') else 'N/A'}")
-        if isinstance(results, list) and len(results) > 0:
-            print(f"🔍 [RESULT DEBUG] - 첫 번째 요소: {results[0]}")
-            print(f"🔍 [RESULT DEBUG] - 처음 5개: {results[:5]}")
 
         if results is not None:
             # 결과 타입에 따라 다른 메시지 표시
@@ -252,18 +256,11 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             else:
                 print("✅ 분석 완료")
 
-            print(f"🔍 [STATE DEBUG] state 업데이트 직전 - cross_analysis_results: {state.get('cross_analysis_results')}")
-            print(f"🔍 [STATE DEBUG] 저장할 results: {type(results)}, 길이: {len(results) if hasattr(results, '__len__') else 'N/A'}")
-            
             state.update({
                 "cross_analysis_results": results,
                 "success": True,
                 "step": "cross_analysis_retrieved"
             })
-            
-            print(f"🔍 [STATE DEBUG] state 업데이트 직후 - cross_analysis_results: {type(state.get('cross_analysis_results'))}")
-            print(f"🔍 [STATE DEBUG] state 업데이트 직후 - success: {state.get('success')}")
-            print(f"🔍 [STATE DEBUG] state 업데이트 직후 - step: {state.get('step')}")
         else:
             state.update({
                 "error_message": "조건을 만족하는 종목이 없습니다.",
@@ -272,13 +269,11 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             })
     except Exception as e:
         print(f"❌ 크로스 분석 오류: {e}")
-        print(f"🔍 [EXCEPTION DEBUG] 예외 발생으로 인한 state 덮어쓰기 - 예외: {str(e)}")
         state.update({
             "error_message": f"골든크로스/데드크로스 분석 중 오류: {str(e)}",
             "success": False,
             "step": "cross_analysis_error"
         })
-        print(f"🔍 [EXCEPTION DEBUG] 예외 처리 후 cross_analysis_results: {state.get('cross_analysis_results')}")
 
     return state
 
@@ -640,12 +635,6 @@ def generate_response_node(state: AgentState) -> AgentState:
         results = state.get("cross_analysis_results")
         count_requested = state.get("count_requested", False)
         
-        # --- 응답 생성 디버깅 로그 ---
-        print(f"🔍 [RESPONSE DEBUG] generate_response_node에서 cross_analysis_results:")
-        print(f"🔍 [RESPONSE DEBUG] - 타입: {type(results)}")
-        print(f"🔍 [RESPONSE DEBUG] - is None: {results is None}")
-        print(f"🔍 [RESPONSE DEBUG] - 길이: {len(results) if hasattr(results, '__len__') else 'N/A'}")
-        print(f"🔍 [RESPONSE DEBUG] - count_requested: {count_requested}")
         
         if isinstance(results, int):
             final_answer = f"해당 기간 동안 {results}번의 크로스가 발생했습니다."

@@ -10,6 +10,14 @@ from langchain_core.messages import HumanMessage
 from .state import AgentState
 from .tools import get_n_business_days_ago
 
+def fix_cross_type_by_keywords(user_query: str, cross_type: str) -> str:
+    """사용자 질문에서 골든크로스/데드크로스 키워드를 기반으로 cross_type을 보정"""
+    if "골든크로스" in user_query and "데드크로스" not in user_query:
+        return "golden"
+    elif "데드크로스" in user_query and "골든크로스" not in user_query:
+        return "dead"
+    return cross_type
+
 # ----------------------------LLM 설정----------------------------
 def get_clova_llm():
     """ CLOVA X 인스턴스 생성 """
@@ -111,7 +119,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
         - `end_date`: (String) `detect_moving_average_cross` 의도일 때만 사용. 분석 종료 날짜 (YYYY-MM-DD).
         - `short_period`: (Number) `detect_moving_average_cross` 의도일 때만 사용. 단기 이동평균 기간. 언급 없으면 5.
         - `long_period`: (Number) `detect_moving_average_cross` 의도일 때만 사용. 장기 이동평균 기간. 언급 없으면 20.
-        - `cross_type`: (String) `detect_moving_average_cross` 의도일 때만 사용. "golden" (골든크로스), "dead" (데드크로스), "both" (모두). 언급 없으면 "both".
+        - `cross_type`: (String) `detect_moving_average_cross` 의도일 때만 사용. "golden" (골든크로스), "dead" (데드크로스), "both" (모두). 
+          중요: 사용자가 "골든크로스"라고 명시하면 반드시 "golden", "데드크로스"라고 명시하면 반드시 "dead"로 설정. 언급 없으면 "both".
         - `criteria_price_type`: (String) `get_stocks_by_criteria` 의도일 때만 사용. 조건 기준 ("open", "high", "low", "close", "volume", "change_rate").
         - `min_val`: (Number) `get_stocks_by_criteria` 의도일 때만 사용. 최소값 조건 (예: "10만원 이상" → 100000, "5% 이상" → 5).
         - `max_val`: (Number) `get_stocks_by_criteria` 의도일 때만 사용. 최대값 조건 (예: "20만원 이하" → 200000, "-10% 이하" → -10).
@@ -131,7 +140,6 @@ def parse_intent_with_llm(user_query: str) -> dict:
     **분석 결과**:
     """
     
-    # Phase 3: gem.md 키워드 우선순위 로직 추가
     def determine_intent_by_keywords(user_query: str) -> Optional[str]:
         """키워드 기반 의도 사전 판단"""
         # 높은 우선순위 키워드들
@@ -239,6 +247,12 @@ def parse_intent_with_llm(user_query: str) -> dict:
         cross_type = entities.get("cross_type")
         if cross_type is None:
             cross_type = entities.get("parameters", {}).get("cross_type")
+        
+        # 키워드 기반 cross_type 보정
+        original_cross_type = cross_type
+        cross_type = fix_cross_type_by_keywords(user_query, cross_type)
+        if original_cross_type != cross_type:
+            print(f"🔧 [CROSS TYPE FIX] '{original_cross_type}' → '{cross_type}' (키워드 기반 보정 적용 - parse_intent_with_llm)")
         
         criteria_price_type = entities.get("criteria_price_type")
         if criteria_price_type is None:
@@ -523,6 +537,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         short_period = parsed_json.get('short_period')
         long_period = parsed_json.get('long_period')
         cross_type = parsed_json.get('cross_type')
+        # 키워드 기반 cross_type 보정
+        original_cross_type = cross_type
+        cross_type = fix_cross_type_by_keywords(user_query, cross_type)
+        if original_cross_type != cross_type:
+            print(f"🔧 [CROSS TYPE FIX] '{original_cross_type}' → '{cross_type}' (키워드 기반 보정 적용 - analyze_intent_node)")
         criteria_price_type = parsed_json.get('criteria_price_type')
         min_val = parsed_json.get('min_val')
         max_val = parsed_json.get('max_val')
@@ -586,9 +605,11 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         
         print(f"🔍 [DEBUG] analyze_intent_node SUCCESS - start_date: {start_date}, end_date: {end_date}")
         print(f"🔍 [DEBUG] analyze_intent_node - state after update: start_date={state.get('start_date')}, end_date={state.get('end_date')}")
+        print(f"🔍 [DEBUG] analyze_intent_node - 저장된 cross_type: {state.get('cross_type')}")
         
     except Exception as e:
         print(f"🚨 의도 분석 실패: {e}")
+        print(f"🚨 [DEBUG] Exception에서 기본값 사용 - cross_type은 'both'로 설정됨")
         state.update({
             "intent": "general_question",
             "company_name": "없음",

@@ -1,4 +1,4 @@
-from typing import TypedDict, Optional, List
+from typing import TypedDict, Optional, List, Union, Dict
 
 class AgentState(TypedDict):
     """ 에이전트 상태 관리 """
@@ -11,6 +11,8 @@ class AgentState(TypedDict):
     company_name: str
     ticker: str
     date: str
+    start_date: Optional[str]  # 기간 검색 시작일
+    end_date: Optional[str]    # 기간 검색 종료일
     market: str # "KRX", "KOSPI", "KOSDAQ", "KONEX"
     threshold_percent: Optional[float] # 거래량 증가율 기준
     price_type: str # "open", "close", "volume", "all" 중 하나
@@ -74,6 +76,9 @@ class AgentState(TypedDict):
     # Phase 3 추가 필드들 - 복합 조건
     criteria_list: Optional[List[dict]]  # 복합 조건 리스트
     multiple_criteria_stocks: Optional[List[str]]  # 복합 조건 만족 종목들
+    
+    # 이동평균 크로스 분석 결과
+    cross_analysis_results: Optional[Union[List, Dict, int]]  # 크로스 분석 결과
     
     # 최종 응답
     final_answer: str

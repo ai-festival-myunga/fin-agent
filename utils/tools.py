@@ -86,7 +86,7 @@ def execute_parallel_analysis_with_timeout(analysis_function, data_list: List, m
             for future in as_completed(future_to_data, timeout=timeout):
                 try:
                     result = future.result(timeout=10)  # 개별 작업 타임아웃
-                    if result:
+                    if result is not None:
                         results.append(result)
                     
                     completed_items += 1
@@ -960,10 +960,16 @@ def find_crosses_for_stock(
         is_dead = (df['MA_short'] < df['MA_long']) & (df['MA_short_prev'] > df['MA_long_prev'])
         
         # 실제 사용자가 요청한 기간 내에서만 필터링
-        target_df = df.loc[start_date:end_date].copy()
+        target_mask = (df.index >= start_date) & (df.index <= end_date)
+        target_df = df[target_mask].copy()
+
+        print(f"🔍 [DEBUG] {name}: target_df 크기={len(target_df)}, 기간={start_date}~{end_date}")
+        if cross_type in ['dead', 'both']:
+            dead_count = is_dead[target_df.index].sum()
+            print(f"🔍 [DEBUG] {name}: 데드크로스 발견={dead_count}개")
 
         if cross_type in ['golden', 'both']:
-            golden_crosses = target_df[is_golden.loc[target_df.index]]
+            golden_crosses = target_df[is_golden[target_df.index]]
             for date, row in golden_crosses.iterrows():
                 found_crosses.append({
                     'name': name,
@@ -976,7 +982,7 @@ def find_crosses_for_stock(
                 })
 
         if cross_type in ['dead', 'both']:
-            dead_crosses = target_df[is_dead.loc[target_df.index]]
+            dead_crosses = target_df[is_dead[target_df.index]]
             for date, row in dead_crosses.iterrows():
                 found_crosses.append({
                     'name': name,
@@ -1114,6 +1120,11 @@ def detect_moving_average_cross(
             else:
                 return {}
         else:
+            print(f"🔍 [DEBUG] 최종 반환 결과: {type(all_results)}, 길이: {len(all_results) if all_results else 0}")
+            if all_results and len(all_results) > 0:
+                print(f"🔍 [DEBUG] 첫 번째 결과 예시: {all_results[0]}")
+                print(f"🔍 [DEBUG] 처음 3개 결과: {all_results[:3]}")
+            print(f"🔍 [DEBUG] all_results 조건 체크: all_results={bool(all_results)}")
             return all_results if all_results else []
 
 # ----------------------------Phase 3 함수들----------------------------

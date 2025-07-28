@@ -177,9 +177,22 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     """ 골든크로스/데드크로스를 분석하는 노드 """
     print("📊 이동평균 크로스 분석을 시작합니다. 잠시만 기다려주세요...")
     
+
+    # --- START: 수정된 날짜 처리 로직 ---
     start_date = state.get("start_date")
-    end_date = state.get("end_date", state.get("date"))
-    
+    end_date = state.get("end_date")
+
+    # 만약 start_date가 지정되지 않았다면, 이전 단계에서 정규표현식으로
+    # 추출된 일반 'date' 값을 사용합니다.
+    if start_date is None:
+        start_date = state.get("date")
+
+    # 만약 end_date가 지정되지 않았다면, 단일 날짜 조회를 의미합니다.
+    # 이 경우 end_date를 start_date와 동일하게 설정하여 버그를 방지합니다.
+    if end_date is None:
+        end_date = start_date
+    # --- END: 수정된 날짜 처리 로직 ---
+
     # Phase 2: ticker 처리 개선
     ticker = state.get("ticker")
     if ticker == "없음" or not ticker:
@@ -187,28 +200,25 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
     elif ticker and ticker.endswith(".KS"):
         ticker = ticker[:-3]  # .KS 제거
         print(f"🔧 .KS 제거: {ticker}")
-    
+
     company_name = state.get("company_name")
     if company_name == "없음" or not company_name:
         company_name = None
-    
+
     short_period = state.get("short_period", 5)
     long_period = state.get("long_period", 20)
     market = state.get("market", "KRX")
     cross_type = state.get("cross_type", "both")
     output_format = state.get("output_format", "simple")
     count_requested = state.get("count_requested", False)
-    
+
     # 단일 종목에 대한 횟수 질문인 경우 count 모드로 처리
     if count_requested and (ticker or company_name):
         output_format = "count"
-    
-    if not start_date:
-        start_date = state.get("date")
-    
-    if not end_date:
-        end_date = start_date
-    
+
+    print(f"🔍 [DEBUG] 날짜 범위: {start_date} ~ {end_date}")
+    print(f"🔍 [DEBUG] State - start_date: {state.get('start_date')}, end_date: {state.get('end_date')}")
+
     try:
         results = tools.detect_moving_average_cross(
             start_date=start_date,
@@ -221,7 +231,16 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             cross_type=cross_type,
             output_format=output_format
         )
-        
+
+        # --- 결과 디버깅 로그 ---
+        print(f"🔍 [RESULT DEBUG] tools.detect_moving_average_cross 반환값:")
+        print(f"🔍 [RESULT DEBUG] - 타입: {type(results)}")
+        print(f"🔍 [RESULT DEBUG] - is None: {results is None}")
+        print(f"🔍 [RESULT DEBUG] - 길이: {len(results) if hasattr(results, '__len__') else 'N/A'}")
+        if isinstance(results, list) and len(results) > 0:
+            print(f"🔍 [RESULT DEBUG] - 첫 번째 요소: {results[0]}")
+            print(f"🔍 [RESULT DEBUG] - 처음 5개: {results[:5]}")
+
         if results is not None:
             # 결과 타입에 따라 다른 메시지 표시
             if isinstance(results, int):
@@ -232,12 +251,19 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
                 print(f"✅ 분석 완료: {len(results)}개 종목 분석")
             else:
                 print("✅ 분석 완료")
-                
+
+            print(f"🔍 [STATE DEBUG] state 업데이트 직전 - cross_analysis_results: {state.get('cross_analysis_results')}")
+            print(f"🔍 [STATE DEBUG] 저장할 results: {type(results)}, 길이: {len(results) if hasattr(results, '__len__') else 'N/A'}")
+            
             state.update({
                 "cross_analysis_results": results,
                 "success": True,
                 "step": "cross_analysis_retrieved"
             })
+            
+            print(f"🔍 [STATE DEBUG] state 업데이트 직후 - cross_analysis_results: {type(state.get('cross_analysis_results'))}")
+            print(f"🔍 [STATE DEBUG] state 업데이트 직후 - success: {state.get('success')}")
+            print(f"🔍 [STATE DEBUG] state 업데이트 직후 - step: {state.get('step')}")
         else:
             state.update({
                 "error_message": "조건을 만족하는 종목이 없습니다.",
@@ -246,12 +272,14 @@ def detect_moving_average_cross_node(state: AgentState) -> AgentState:
             })
     except Exception as e:
         print(f"❌ 크로스 분석 오류: {e}")
+        print(f"🔍 [EXCEPTION DEBUG] 예외 발생으로 인한 state 덮어쓰기 - 예외: {str(e)}")
         state.update({
             "error_message": f"골든크로스/데드크로스 분석 중 오류: {str(e)}",
             "success": False,
             "step": "cross_analysis_error"
         })
-    
+        print(f"🔍 [EXCEPTION DEBUG] 예외 처리 후 cross_analysis_results: {state.get('cross_analysis_results')}")
+
     return state
 
 def get_stocks_by_criteria_node(state: AgentState) -> AgentState:
@@ -611,6 +639,13 @@ def generate_response_node(state: AgentState) -> AgentState:
     elif intent == "detect_moving_average_cross":
         results = state.get("cross_analysis_results")
         count_requested = state.get("count_requested", False)
+        
+        # --- 응답 생성 디버깅 로그 ---
+        print(f"🔍 [RESPONSE DEBUG] generate_response_node에서 cross_analysis_results:")
+        print(f"🔍 [RESPONSE DEBUG] - 타입: {type(results)}")
+        print(f"🔍 [RESPONSE DEBUG] - is None: {results is None}")
+        print(f"🔍 [RESPONSE DEBUG] - 길이: {len(results) if hasattr(results, '__len__') else 'N/A'}")
+        print(f"🔍 [RESPONSE DEBUG] - count_requested: {count_requested}")
         
         if isinstance(results, int):
             final_answer = f"해당 기간 동안 {results}번의 크로스가 발생했습니다."

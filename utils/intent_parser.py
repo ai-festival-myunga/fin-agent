@@ -221,10 +221,12 @@ def parse_intent_with_llm(user_query: str) -> dict:
         start_date = entities.get("start_date")
         if start_date is None:
             start_date = entities.get("parameters", {}).get("start_date")
+        print(f"🔍 [DEBUG] parse_intent_with_llm - start_date: {start_date}")
             
         end_date = entities.get("end_date")
         if end_date is None:
             end_date = entities.get("parameters", {}).get("end_date")
+        print(f"🔍 [DEBUG] parse_intent_with_llm - end_date: {end_date}")
             
         short_period = entities.get("short_period")
         if short_period is None:
@@ -514,6 +516,10 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         volume_threshold = parsed_json.get('volume_threshold')
         start_date = parsed_json.get('start_date')
         end_date = parsed_json.get('end_date')
+        
+        print(f"🔍 [DEBUG] parsed_json keys: {list(parsed_json.keys())}")
+        print(f"🔍 [DEBUG] start_date from parsed_json: {start_date}")
+        print(f"🔍 [DEBUG] end_date from parsed_json: {end_date}")
         short_period = parsed_json.get('short_period')
         long_period = parsed_json.get('long_period')
         cross_type = parsed_json.get('cross_type')
@@ -577,6 +583,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "extreme_criteria": extreme_criteria,
             "criteria_list": criteria_list
         })
+        
+        print(f"🔍 [DEBUG] analyze_intent_node SUCCESS - start_date: {start_date}, end_date: {end_date}")
+        print(f"🔍 [DEBUG] analyze_intent_node - state after update: start_date={state.get('start_date')}, end_date={state.get('end_date')}")
         
     except Exception as e:
         print(f"🚨 의도 분석 실패: {e}")

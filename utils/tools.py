@@ -915,8 +915,8 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
     results = execute_parallel_analysis_with_timeout(
         analyzed_volume_change, 
         tickers, 
-        max_workers=20,  # 성능 개선을 위해 10에서 20으로 증가
-        timeout=180      # 3분 타임아웃
+        max_workers=30,  # 성능 개선을 위해 10에서 20으로 증가
+        timeout=300      # 3분 타임아웃
     )
                 
     if change_type == 'surge':

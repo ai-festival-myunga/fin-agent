@@ -588,13 +588,21 @@ def generate_response_node(state: AgentState) -> AgentState:
                           f"거래량: {state['volume']:,}주")
 
     elif intent == "get_top_volume_stocks":
-        top_20 = state['volume_top_stocks'][:20]
-        final_answer = ', '.join(top_20)
+        total_stocks = state['volume_top_stocks']
+        if len(total_stocks) > 20:
+            top_20 = total_stocks[:20]
+            final_answer = f"종목이 많아서 상위 20개만 보여드리겠습니다.\n{', '.join(top_20)}"
+        else:
+            final_answer = ', '.join(total_stocks)
 
     elif intent == "get_rsi_stocks":
         if state['filtered_stocks']:
-            top_20 = state['filtered_stocks'][:20]
-            final_answer = ', '.join(top_20)
+            total_stocks = state['filtered_stocks']
+            if len(total_stocks) > 20:
+                top_20 = total_stocks[:20]
+                final_answer = f"조건에 맞는 종목이 많아 상위 20개만 표시합니다.\n{', '.join(top_20)}"
+            else:
+                final_answer = ', '.join(total_stocks)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     
@@ -602,32 +610,45 @@ def generate_response_node(state: AgentState) -> AgentState:
         if state.get("ma_break_stocks"):
             results = state['ma_break_stocks']
             # 모든 요소를 안전하게 문자열로 변환
-            top_20 = []
-            for r in results[:20]:
+            formatted_results = []
+            for r in results:
                 if isinstance(r, dict):
                     # 딕셔너리인 경우 name 키 사용, 없으면 str 변환
                     name = r.get('name') if 'name' in r else str(r)
-                    top_20.append(name)
+                    formatted_results.append(name)
                 elif isinstance(r, str):
-                    top_20.append(r)
+                    formatted_results.append(r)
                 else:
                     # 기타 타입은 문자열로 변환
-                    top_20.append(str(r))
-            final_answer = ', '.join(top_20)
+                    formatted_results.append(str(r))
+            
+            if len(formatted_results) > 20:
+                top_20 = formatted_results[:20]
+                final_answer = f"결과가 많아서 상위 20개만 선별해서 알려드립니다.\n{', '.join(top_20)}"
+            else:
+                final_answer = ', '.join(formatted_results)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     
     elif intent == "get_bollinger_band_touch":
         if state.get("bollinger_touch_stocks"):
-            top_20 = state['bollinger_touch_stocks'][:20]
-            final_answer = ', '.join(top_20)
+            total_stocks = state['bollinger_touch_stocks']
+            if len(total_stocks) > 20:
+                top_20 = total_stocks[:20]
+                final_answer = f"볼린저밴드 터치 종목이 많아 20개만 표시해드립니다.\n{', '.join(top_20)}"
+            else:
+                final_answer = ', '.join(total_stocks)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     
     elif intent == "get_volume_change_stocks":
         if state.get("volume_change_stocks"):
-            top_20 = state['volume_change_stocks'][:20]
-            final_answer = ', '.join(top_20)
+            total_stocks = state['volume_change_stocks']
+            if len(total_stocks) > 20:
+                top_20 = total_stocks[:20]
+                final_answer = f"거래량 변화 종목이 많아 상위 20개만 알려드립니다.\n{', '.join(top_20)}"
+            else:
+                final_answer = ', '.join(total_stocks)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     
@@ -647,19 +668,36 @@ def generate_response_node(state: AgentState) -> AgentState:
                     final_answer = "조건을 만족하는 종목이 없습니다."
             else:
                 if state.get("output_format") == "detailed":
-                    formatted_results = []
-                    for r in results[:20]:
-                        if isinstance(r, dict):
-                            formatted_results.append(f"{r['name']}({r['cross_type']}, {r['date']}, 종가:{r['close']})")
-                        else:
-                            formatted_results.append(str(r))
-                    final_answer = ', '.join(formatted_results)
+                    if len(results) > 20:
+                        limited_results = results[:20]
+                        formatted_results = []
+                        for r in limited_results:
+                            if isinstance(r, dict):
+                                formatted_results.append(f"{r['name']}({r['cross_type']}, {r['date']}, 종가:{r['close']})")
+                            else:
+                                formatted_results.append(str(r))
+                        final_answer = f"크로스 발생 종목이 많아 20개만 보여드립니다.\n{', '.join(formatted_results)}"
+                    else:
+                        formatted_results = []
+                        for r in results:
+                            if isinstance(r, dict):
+                                formatted_results.append(f"{r['name']}({r['cross_type']}, {r['date']}, 종가:{r['close']})")
+                            else:
+                                formatted_results.append(str(r))
+                        final_answer = ', '.join(formatted_results)
                 else:
                     if isinstance(results[0], dict):
-                        names = [r['name'] for r in results[:20]]
-                        final_answer = ', '.join(names)
+                        if len(results) > 20:
+                            names = [r['name'] for r in results[:20]]
+                            final_answer = f"크로스 발생 종목이 많아 20개만 표시합니다.\n{', '.join(names)}"
+                        else:
+                            names = [r['name'] for r in results]
+                            final_answer = ', '.join(names)
                     else:
-                        final_answer = ', '.join(map(str, results[:20]))
+                        if len(results) > 20:
+                            final_answer = f"크로스 분석 결과가 많아 20개만 알려드립니다.\n{', '.join(map(str, results[:20]))}"
+                        else:
+                            final_answer = ', '.join(map(str, results))
         elif isinstance(results, dict):
             if len(results) == 0:
                 # 빈 딕셔너리인 경우: 횟수 질문이면 "0번", 종목 질문이면 "없습니다"
@@ -669,9 +707,16 @@ def generate_response_node(state: AgentState) -> AgentState:
                     final_answer = "조건을 만족하는 종목이 없습니다."
             else:
                 formatted_results = []
-                for stock_name, dates in list(results.items())[:20]:
-                    formatted_results.append(f"{stock_name}({len(dates)}회)")
-                final_answer = ', '.join(formatted_results)
+                items_list = list(results.items())
+                if len(items_list) > 20:
+                    limited_items = items_list[:20]
+                    for stock_name, dates in limited_items:
+                        formatted_results.append(f"{stock_name}({len(dates)}회)")
+                    final_answer = f"크로스 분석 종목이 많아 20개만 보여드립니다.\n{', '.join(formatted_results)}"
+                else:
+                    for stock_name, dates in items_list:
+                        formatted_results.append(f"{stock_name}({len(dates)}회)")
+                    final_answer = ', '.join(formatted_results)
         else:
             # results가 None이거나 다른 타입인 경우
             if count_requested or (state.get("user_query") and "몇번" in state.get("user_query", "")):
@@ -681,8 +726,12 @@ def generate_response_node(state: AgentState) -> AgentState:
     
     elif intent == "get_stocks_by_criteria":
         if state.get("satisfied_stocks"):
-            top_20 = state['satisfied_stocks'][:20]
-            final_answer = ', '.join(top_20)
+            total_stocks = state['satisfied_stocks']
+            if len(total_stocks) > 20:
+                top_20 = total_stocks[:20]
+                final_answer = f"조건에 맞는 종목이 많아 20개만 보여드립니다.\n{', '.join(top_20)}"
+            else:
+                final_answer = ', '.join(total_stocks)
         else:
             final_answer = "조건을 만족하는 종목이 없습니다."
     
@@ -742,13 +791,23 @@ def generate_response_node(state: AgentState) -> AgentState:
     
     elif intent == "get_stocks_by_multiple_criteria":
         if state.get("multiple_criteria_stocks"):
-            stocks = state["multiple_criteria_stocks"][:20]
-            final_answer = ', '.join(stocks)
+            total_stocks = state["multiple_criteria_stocks"]
+            if len(total_stocks) > 20:
+                stocks = total_stocks[:20]
+                final_answer = f"복합 조건을 만족하는 종목이 많아 20개만 알려드립니다.\n{', '.join(stocks)}"
+            else:
+                final_answer = ', '.join(total_stocks)
         else:
             final_answer = "모든 조건을 만족하는 종목이 없습니다."
     
+    elif intent == "general_question":
+        final_answer = "다시 말씀해주시겠습니까?"
+    
+    elif intent == "parsing_failed":
+        final_answer = "제가 이해한게 맞는지 확인해주시겠습니까?"
+    
     else:
-        final_answer = "알 수 없는 요청입니다. 조금 더 자세히 말씀해주시겠어요?"
+        final_answer = "다시 말씀해주시겠습니까?"
 
     state["final_answer"] = final_answer
     state["step"] = "response_generated"

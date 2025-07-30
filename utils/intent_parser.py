@@ -499,9 +499,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
-        print(f"❌ LLM 응답 파싱 실패: {e}. 일반 질문으로 처리합니다.")
+        print(f"❌ LLM 응답 파싱 실패: {e}. 재질문을 요청합니다.")
         return {
-            "intent": "general_question",
+            "intent": "parsing_failed",
             "company_name": "없음",
             "ticker": "없음",
             "market": "KRX",

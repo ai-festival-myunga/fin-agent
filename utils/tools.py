@@ -132,6 +132,10 @@ def format_ticker_for_yfinance(ticker: str, market: str = "KOSPI") -> str:
     if not ticker or ticker == "없음":
         return ticker
     
+    # 지수 티커(^로 시작)는 그대로 반환
+    if ticker.startswith('^'):
+        return ticker
+    
     # 이미 접미사가 있으면 그대로 반환
     if ticker.endswith(('.KS', '.KQ')):
         return ticker
@@ -233,7 +237,7 @@ def top_n_by_change_rate(date: str, market: str = "KRX", direction: str = "risin
         if 'Date' in df.columns:
             df = df[df['Date'] == date]
 
-    if 'ChagesRatio' not in df.columns:
+    if '321' not in df.columns:
         raise ValueError("'ChagesRatio' 컬럼을 찾을 수 없습니다. FDR 버전을 확인하세요.")
 
     # 2) direction 값에 따라 정렬

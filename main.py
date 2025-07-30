@@ -3,8 +3,11 @@ import traceback
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
+from typing import Dict
 from contextlib import asynccontextmanager
-from fastapi.responses import JSONResponse 
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
 
 from utils.state import AgentState
 

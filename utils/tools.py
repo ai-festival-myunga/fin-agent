@@ -1337,63 +1337,26 @@ def get_total_trading_amount(date: str, market: str = "KRX") -> Optional[float]:
         
         target_date = validate_and_normalize_date(date)
         
-        # safe_fdr_call을 사용하여 주식 리스트 조회
-        try:
-            if market == "KRX":
-                stock_df = safe_fdr_call(lambda: fdr.StockListing('KRX'))
-            elif market == "KOSPI":
-                stock_df = safe_fdr_call(lambda: fdr.StockListing('KOSPI'))
-            elif market == "KOSDAQ":
-                stock_df = safe_fdr_call(lambda: fdr.StockListing('KOSDAQ'))
-            else:
-                stock_df = safe_fdr_call(lambda: fdr.StockListing('KRX'))
-                
-            if stock_df is None or stock_df.empty:
-                print("❌ 주식 리스트 조회 실패")
-                return None
-                
-        except Exception as e:
-            print(f"❌ 주식 리스트 조회 오류: {e}")
-            return None
+        # StockListing을 한 번만 호출하여 모든 정보를 가져옵니다.
+        # safe_fdr_call은 KRX 점검 등에 대비한 좋은 예외 처리입니다.
+        stock_df = safe_fdr_call(fdr.StockListing, market, target_date.strftime('%Y-%m-%d'))
+
+        if stock_df is None or stock_df.empty or "Amount" not in stock_df.columns:
+            print(f"❌ {market} 시장의 거래대금 정보를 포함한 주식 리스트를 조회할 수 없습니다.")
+            return 0.0
+
+        # 'Amount' 컬럼을 숫자형으로 변환하고, 변환 불가능한 값은 0으로 처리합니다.
+        amounts = pd.to_numeric(stock_df["Amount"], errors='coerce').fillna(0)
         
-        # 거래대금 합계 계산을 위한 병렬 처리
-        stock_df = stock_df[stock_df['Market'].notna()]
-        tickers = stock_df[['Code', 'Name']].to_dict('records')
-        
-        def get_stock_trading_amount(stock):
-            ticker = stock['Code']
-            try:
-                # safe_fdr_call을 사용하여 개별 종목 데이터 조회
-                stock_data = safe_fdr_call(lambda: fdr.DataReader(ticker, target_date.strftime('%Y-%m-%d'), target_date.strftime('%Y-%m-%d')))
-                
-                if stock_data is not None and not stock_data.empty and target_date.strftime('%Y-%m-%d') in stock_data.index.astype(str):
-                    row = stock_data.loc[target_date.strftime('%Y-%m-%d')]
-                    close_price = row['Close']
-                    volume = row['Volume']
-                    # 거래대금 = 종가 × 거래량
-                    trading_amount = close_price * volume
-                    return trading_amount
-                return 0
-            except Exception as e:
-                # print(f"종목 {ticker} 거래대금 조회 실패: {e}")
-                return 0
-        
-        # 병렬 처리로 모든 종목의 거래대금 계산
-        trading_amounts = execute_parallel_analysis_with_timeout(
-            get_stock_trading_amount,
-            tickers,
-            max_workers=20,
-            timeout=300  # 5분 타임아웃
-        )
-        
-        total_amount = sum(amount for amount in trading_amounts if amount and amount > 0)
-        
+        # 모든 거래대금을 합산합니다.
+        total_amount = float(amounts.sum())
+
         print(f"✅ 총 거래대금: {total_amount:,.0f}원 ({total_amount/100000000:,.1f}억원)")
         
         return total_amount
         
     except Exception as e:
-        print(f"거래대금 조회 오류: {e}")
+        print(f"❌ 거래대금 조회 중 심각한 오류 발생: {e}")
         return None
 
 def get_stocks_by_multiple_criteria(

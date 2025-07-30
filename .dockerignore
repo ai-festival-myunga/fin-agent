@@ -19,3 +19,4 @@ env/
 .gitignore
 .README.md
 .env
+.data.csv

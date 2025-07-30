@@ -1,10 +1,11 @@
 import os
 import traceback
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Header
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
 from fastapi.responses import JSONResponse 
+from typing import Optional
 
 from utils.state import AgentState
 
@@ -84,13 +85,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-class QuestionRequest(BaseModel):
-    question: str
 
-@app.post("/")
-async def handle_request(request: Request, body: QuestionRequest):
+@app.get("/")
+async def handle_request(
+    request: Request,
+    question: str,
+    Authorization: Optional[str] = Header(None), 
+    X_NCP_CLOVASTUDIO_REQUEST_ID: Optional[str] = Header(None) 
+):
+    print(f"Received Authorization Header: {Authorization}")
+    print(f"Received Request ID Header: {X_NCP_CLOVASTUDIO_REQUEST_ID}")
+    
     if hasattr(request.app.state, 'startup_error'):
-
         content = {"error": "애플리케이션이 시작 오류로 인해 불안정한 상태입니다.", "details": request.app.state.startup_error}
         return JSONResponse(status_code=500, content=content)
 
@@ -100,10 +106,12 @@ async def handle_request(request: Request, body: QuestionRequest):
 
     try:
         agent = request.app.state.stock_agent_app
-        initial_state = AgentState(user_query=body.question)
+        # 3. body.question 대신 쿼리 파라미터로 받은 question 변수를 사용
+        initial_state = AgentState(user_query=question)
         final_state = agent.invoke(initial_state)
         final_answer = final_state.get("final_answer", "오류: 최종 답변을 생성할 수 없습니다.")
-        return {"response": final_answer}
+        # 평가 예시와 동일하게 'answer' 키로 응답하도록 수정
+        return {"answer": final_answer}
     except Exception:
         error_details = traceback.format_exc()
         print(f"ERROR:    에이전트 실행 중 오류 발생:\n{error_details}")

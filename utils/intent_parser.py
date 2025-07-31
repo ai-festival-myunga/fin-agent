@@ -3,7 +3,7 @@ import re
 import json
 import requests
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Tuple, Dict, Optional
 import pandas as pd
 from dotenv import load_dotenv
 
@@ -133,6 +133,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `get_moving_average_break`: 이동평균선 돌파 종목을 물어볼 때 (키워드: "이동평균보다", "이평보다", "평균보다", "MA보다")
     - `get_bollinger_band_touch`: 볼린저 밴드 상단/하단 터치 종목을 물어볼 때
     - `detect_moving_average_cross`: 골든크로스 또는 데드크로스 발생 종목이나 발생 횟수를 물어볼 때
+    - `today_news`: 오늘 또는 금일의 뉴스를 요청할 때 ("오늘 뉴스", "금일 소식")
+    - `stock_news`: 특정 종목의 뉴스를 요청할 때 ("삼성전자 뉴스", "카카오 관련 소식")
     - `general_question`: 위 의도에 해당하지 않거나 분석이 불가능한 모든 일반 질문
 
     ## 추출할 '핵심 정보(entities)' 필드 설명

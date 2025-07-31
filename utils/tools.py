@@ -1,3 +1,6 @@
+import requests
+import json
+from bs4 import BeautifulSoup
 import yfinance as yf
 from typing import Optional, Tuple, List, Dict, Union, Literal
 import pandas as pd
@@ -7,6 +10,7 @@ import pandas_ta as ta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pandas.tseries.offsets import BDay
 from collections import defaultdict
+
 
 def get_n_business_days_ago(n):
     """ 오늘로부터 n 영업일 전을 계산 """
@@ -1440,3 +1444,133 @@ def get_stocks_by_multiple_criteria(
     except Exception as e:
         print(f"복합 조건 검색 오류: {e}")
         return None
+
+
+def fetch_today_news() -> List[Dict[str, str]]:
+    """
+    네이버 금융 뉴스 메인 페이지에서 최신 뉴스 기사를 가져옵니다.
+    """
+    url = "https://finance.naver.com/news/mainnews.naver"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"}
+    
+    try:
+        resp = requests.get(url, headers=headers, timeout=10) # 타임아웃 추가
+        resp.raise_for_status() # HTTP 오류가 발생하면 예외 발생
+    except requests.exceptions.RequestException as e:
+        print(f"Error fetching news: {e}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    # 스크린샷과 이전 대화에서 확인된 가장 유력한 셀렉터
+    # ".newsList dd.articleSubject a" 또는 ".mainNewsList dd.articleSubject a"
+    # 두 가지 가능성을 모두 시도해보고, 먼저 찾아지는 것을 사용합니다.
+
+    items = soup.select(".newsList dd.articleSubject a")
+    if not items:
+        items = soup.select(".mainNewsList dd.articleSubject a")
+
+    news_list = []
+    for a in items:
+        title = a.get_text(strip=True)
+        link = "https://finance.naver.com" + a["href"]
+        news_list.append({"title": title, "url": link})
+    
+    return news_list
+
+
+# -----------------------------------------------------------------------------
+# !!! 필독: 여기에 발급받은 클라이언트 ID와 Secret을 입력해야 합니다 !!!
+# -----------------------------------------------------------------------------
+NAVER_CLIENT_ID = "MxAr9lzsdqg20nYxHldA"     # 본인의 클라이언트 ID로 변경
+NAVER_CLIENT_SECRET = "6x4G6Y8bA1" # 본인의 클라이언트 Secret으로 변경
+# -----------------------------------------------------------------------------
+
+def search_naver_news_api(keyword: str, display_count: int = 10, sort_type: str = "date") -> List[Dict[str, str]]:
+    """
+    네이버 뉴스 검색 API를 사용하여 특정 키워드에 대한 뉴스 기사를 검색하고,
+    제목 및 본문(snippet)에서 키워드 관련성을 강화하여 필터링합니다.
+
+    Args:
+        keyword (str): 검색할 키워드.
+        display_count (int): 가져올 뉴스 기사 수 (최대 100개).
+        sort_type (str): 정렬 방식 ('sim' - 유사도순, 'date' - 날짜순).
+
+    Returns:
+        List[Dict[str, str]]: 필터링된 뉴스 기사 목록 (제목, URL).
+    """
+    # print(f"--- 네이버 뉴스 API로 '{keyword}' 뉴스 검색 시작 (최대 {display_count}건, 정렬: {sort_type}) ---")
+
+    if NAVER_CLIENT_ID == "YOUR_NAVER_CLIENT_ID" or NAVER_CLIENT_SECRET == "YOUR_NAVER_CLIENT_SECRET":
+        print("오류: NAVER_CLIENT_ID 또는 NAVER_CLIENT_SECRET을 본인의 값으로 변경해주세요.")
+        return []
+
+    url = "https://openapi.naver.com/v1/search/news.json"
+    headers = {
+        "X-Naver-Client-Id": NAVER_CLIENT_ID,
+        "X-Naver-Client-Secret": NAVER_CLIENT_SECRET
+    }
+    params = {
+        "query": keyword,
+        "display": display_count,
+        "sort": sort_type
+    }
+
+    news_results = []
+    try:
+        response = requests.get(url, headers=headers, params=params, timeout=10)
+        response.raise_for_status() # HTTP 오류 발생 시 예외 발생
+        
+        data = response.json()
+        
+        if "items" in data:
+            keyword_lower = keyword.lower()
+            
+            for item in data["items"]:
+                title = BeautifulSoup(item.get("title", ""), "html.parser").get_text(strip=True)
+                description = BeautifulSoup(item.get("description", ""), "html.parser").get_text(strip=True)
+                link = item.get("link", "") 
+
+                # 디버그 출력 제거 또는 주석 처리
+                # print(f"  DEBUG: API 수신 - 제목: '{item.get('title', '')}', 링크: '{item.get('link', '')}'")
+                
+                title_lower = title.lower()
+                description_lower = description.lower()
+
+                is_related = False
+                if keyword_lower in title_lower:
+                    is_related = True 
+                    
+                    # 제목에 키워드 있고, 본문에도 키워드 있으면 더 관련성 높다고 간주 (강화된 필터링)
+                    if keyword_lower in description_lower:
+                        # 특정 키워드 ('카카오')에 대한 맞춤형 필터링 (필요시 활성화)
+                        # if "카카오" in keyword_lower: 
+                        #     if not any(sub_keyword in description_lower for sub_keyword in ["주가", "증권", "투자", "매출", "영업이익", "사업"]):
+                        #         is_related = False 
+                        # print(f"  DEBUG: 제목과 본문 모두 키워드 '{keyword}' 포함: {title}") # 디버그 출력 제거
+                        pass
+                        
+                if is_related:
+                    if link: 
+                        news_results.append({"title": title, "url": link})
+                    # else: # 디버그 출력 제거
+                        # print(f"  DEBUG: 제목은 관련성이 있으나 링크가 없어 스킵됨: {title}") 
+                # else: # 디버그 출력 제거
+                    # print(f"  DEBUG: 제목에 키워드 '{keyword}'가 없거나 관련성이 낮아 필터링됨: {title}")
+
+                if len(news_results) >= display_count:
+                    break 
+
+            # print(f"DEBUG: 네이버 API로 최종 필터링된 기사 {len(news_results)}개.") # 디버그 출력 제거
+        else:
+            print(f"API 응답에 'items'가 없습니다: {data}") # 이 부분은 API 오류 시 필요할 수 있으므로 남겨둠
+
+    except requests.exceptions.RequestException as e:
+        print(f"API 요청 중 오류 발생: {e}")
+    except json.JSONDecodeError:
+        print(f"API 응답 JSON 파싱 오류: {response.text}")
+    except Exception as e:
+        print(f"예상치 못한 오류 발생: {e}")
+
+    # print(f"--- 네이버 뉴스 API 검색 완료: 총 {len(news_results)}개 기사 ---") # 디버그 출력 제거
+    return news_results

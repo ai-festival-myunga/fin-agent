@@ -813,3 +813,53 @@ def generate_response_node(state: AgentState) -> AgentState:
     state["step"] = "response_generated"
     
     return state
+
+
+# 1. '오늘의 뉴스'를 가져오는 노드: fetch_today_news 함수 활용
+def get_daily_news_node(state: AgentState) -> AgentState:
+    """
+    오늘의 뉴스를 가져오는 노드.
+    이는 주로 웹 스크래핑 기반의 tools.fetch_today_news를 사용하며, 안정성이 낮을 수 있습니다.
+    params: {"limit": int}
+    """
+    print("DEBUG: get_daily_news_node 실행 중...")
+    params = state.get("params", {})
+    
+    # tools.fetch_today_news 함수 호출
+    # 이 함수는 웹 스크래핑 기반이므로 실패할 가능성이 높음을 인지해야 합니다.
+    news_list = tools.fetch_today_news() 
+    
+    limit = params.get("limit", 5)
+    # news_list가 유효한 리스트인지 확인 후 슬라이싱
+    news_list_limited = news_list[:limit] if isinstance(news_list, list) else []
+
+    state["tool_result"] = news_list_limited
+    print(f"DEBUG: get_daily_news_node 완료. 찾은 뉴스 {len(news_list_limited)}개.")
+    return state
+
+# 2. '키워드 뉴스'를 검색하는 노드: search_naver_news_api 함수 활용
+def search_keyword_news_node(state: AgentState) -> AgentState:
+    """
+    특정 키워드에 대한 뉴스 기사를 검색하는 노드.
+    이는 네이버 뉴스 검색 API 기반의 tools.search_naver_news_api를 사용하며 안정적입니다.
+    params: {"keyword": str, "limit": int}
+    """
+    print("DEBUG: search_keyword_news_node 실행 중...")
+    params = state.get("params", {})
+    search_keyword = params.get("keyword") # 'keyword' 파라미터 사용
+    limit = params.get("limit", 5) # 기본 5개 기사
+
+    news_list = []
+    if search_keyword:
+        # tools.search_naver_news_api 함수 호출
+        news_list = tools.search_naver_news_api(
+            keyword=search_keyword, 
+            display_count=limit, 
+            sort_type="date" # 최신순으로 정렬
+        )
+    else:
+        print("DEBUG: search_keyword_news_node: 'keyword' 파라미터가 없습니다. 뉴스 검색을 건너뜀.")
+        
+    state["tool_result"] = news_list 
+    print(f"DEBUG: search_keyword_news_node 완료. 찾은 뉴스 {len(news_list)}개.")
+    return state

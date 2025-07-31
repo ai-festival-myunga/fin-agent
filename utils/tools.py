@@ -90,7 +90,7 @@ def execute_parallel_analysis_with_timeout(analysis_function, data_list: List, m
             for future in as_completed(future_to_data, timeout=timeout):
                 try:
                     result = future.result(timeout=10)  # 개별 작업 타임아웃
-                    if result:
+                    if result is not None:
                         results.append(result)
                     
                     completed_items += 1
@@ -409,6 +409,12 @@ def get_satisfied_stocks(date: str, price_type: str, market: str = "KRX", sort_b
     for col in numeric_columns:
         if col in stocks_df.columns:
             stocks_df[col] = pd.to_numeric(stocks_df[col], errors='coerce')
+    
+    # NaN 값 제거 및 디버깅 로그 추가
+    original_count = len(stocks_df)
+    stocks_df = stocks_df.dropna(subset=['ChagesRatio'])
+    valid_count = len(stocks_df)
+    print(f"🔍 [DEBUG] 데이터 정제: {original_count}개 → {valid_count}개 (ChagesRatio NaN 제거)")
     
     filter_map = {
         'open': filter_by_open_price,
@@ -808,9 +814,9 @@ def get_volume_change_stocks(date: str, period: int = 20, change_type: str = 'su
     if threshold is None:
         threshold = 5.0
     elif threshold > 100:
-        # 300% 증가 = 기존 + 300% = 400% = 4.0배
-        # threshold를 증가율에서 배수로 변환: (100% + threshold%) / 100%
-        threshold = (100 + threshold) / 100
+        # 300% 증가 = 원래 거래량의 3배 (300% = 3.0배)
+        # threshold를 증가율에서 배수로 변환: threshold% / 100%
+        threshold = threshold / 100
 
     # 입력값 확인
     if change_type not in ['surge', 'plunge', 'both']:
@@ -930,38 +936,123 @@ def find_crosses_for_stock(
     cross_type: str
 ) -> List[Dict]:
     """단일 종목의 골든/데드크로스를 분석하는 헬퍼 함수"""
+    print(f"🔍 [DEBUG] find_crosses_for_stock 함수로 전달받은 cross_type: {cross_type}")
+    
+    # 날짜 유효성 검사
+    if start_date is None or end_date is None:
+        print(f"❌ [DEBUG] {name}: 날짜가 None입니다. start_date={start_date}, end_date={end_date}")
+        return []
+    
+    if pd.isna(start_date) or pd.isna(end_date):
+        print(f"❌ [DEBUG] {name}: 날짜가 NaT입니다. start_date={start_date}, end_date={end_date}")
+        return []
+    
+    print(f"🔍 [DEBUG] {name}: 유효한 날짜 확인 - start_date={start_date}, end_date={end_date}")
+    
     try:
+        print(f"🔍 [DEBUG] {name}: 데이터 조회 시작")
+        
         # 이동평균 계산을 위해 시작일보다 훨씬 이전부터 데이터 조회
-        fetch_start_date = start_date - timedelta(days=long_period * 2)
-        df = fdr.DataReader(code, fetch_start_date, end_date)
-
-        if len(df) < long_period:
+        try:
+            fetch_start_date = start_date - timedelta(days=long_period * 2)
+            print(f"🔍 [DEBUG] {name}: fetch_start_date 계산 완료 - {fetch_start_date}")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: fetch_start_date 계산 오류 - {e}")
+            return []
+        
+        try:
+            df = fdr.DataReader(code, fetch_start_date, end_date)
+            print(f"🔍 [DEBUG] {name}: DataReader 호출 완료 - df 크기: {len(df)}")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: DataReader 호출 오류 - {e}")
             return []
 
-        # 이동평균 계산
-        df[f'MA_short'] = df['Close'].rolling(window=short_period, min_periods=short_period).mean()
-        df[f'MA_long'] = df['Close'].rolling(window=long_period, min_periods=long_period).mean()
+        if df is None or df.empty:
+            print(f"❌ [DEBUG] {name}: DataFrame이 비어있음")
+            return []
+            
+        if len(df) < long_period:
+            print(f"❌ [DEBUG] {name}: 데이터 부족 - {len(df)} < {long_period}")
+            return []
+
+        print(f"🔍 [DEBUG] {name}: 이동평균 계산 시작")
+        try:
+            # 이동평균 계산
+            df[f'MA_short'] = df['Close'].rolling(window=short_period, min_periods=short_period).mean()
+            df[f'MA_long'] = df['Close'].rolling(window=long_period, min_periods=long_period).mean()
+            print(f"🔍 [DEBUG] {name}: 이동평균 계산 완료")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: 이동평균 계산 오류 - {e}")
+            return []
 
         # 계산 후 생긴 NA 값 제거
-        df.dropna(subset=[f'MA_short', f'MA_long'], inplace=True)
+        try:
+            df.dropna(subset=[f'MA_short', f'MA_long'], inplace=True)
+            print(f"🔍 [DEBUG] {name}: NA 값 제거 완료 - 남은 데이터: {len(df)}")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: NA 값 제거 오류 - {e}")
+            return []
+            
         if df.empty:
+            print(f"❌ [DEBUG] {name}: NA 제거 후 DataFrame이 비어있음")
             return []
 
         # 어제(t-1)의 이동평균 값을 오늘의 행에 추가
-        df['MA_short_prev'] = df['MA_short'].shift(1)
-        df['MA_long_prev'] = df['MA_long'].shift(1)
+        try:
+            df['MA_short_prev'] = df['MA_short'].shift(1)
+            df['MA_long_prev'] = df['MA_long'].shift(1)
+            print(f"🔍 [DEBUG] {name}: 이전 값 shift 완료")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: shift 연산 오류 - {e}")
+            return []
 
         found_crosses = []
 
-        # 크로스 조건 정의
-        is_golden = (df['MA_short'] > df['MA_long']) & (df['MA_short_prev'] < df['MA_long_prev'])
-        is_dead = (df['MA_short'] < df['MA_long']) & (df['MA_short_prev'] > df['MA_long_prev'])
+        print(f"🔍 [DEBUG] {name}: 크로스 조건 계산 시작")
+        try:
+            # 크로스 조건 정의
+            is_golden = (df['MA_short'] > df['MA_long']) & (df['MA_short_prev'] < df['MA_long_prev'])
+            is_dead = (df['MA_short'] < df['MA_long']) & (df['MA_short_prev'] > df['MA_long_prev'])
+            print(f"🔍 [DEBUG] {name}: 크로스 조건 계산 완료")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: 크로스 조건 계산 오류 - {e}")
+            return []
         
         # 실제 사용자가 요청한 기간 내에서만 필터링
-        target_df = df.loc[start_date:end_date].copy()
+        print(f"🔍 [DEBUG] {name}: 날짜 필터링 시작")
+        try:
+            # 날짜 인덱스가 timezone-aware인지 확인
+            if hasattr(df.index, 'tz') and df.index.tz is not None:
+                # df 인덱스가 timezone-aware라면 start_date, end_date도 맞춰줌
+                if start_date.tz is None:
+                    start_date = start_date.tz_localize(df.index.tz)
+                if end_date.tz is None:
+                    end_date = end_date.tz_localize(df.index.tz)
+            
+            target_mask = (df.index >= start_date) & (df.index <= end_date)
+            target_df = df[target_mask].copy()
+            print(f"🔍 [DEBUG] {name}: 날짜 필터링 완료 - target_df 크기: {len(target_df)}")
+        except Exception as e:
+            print(f"❌ [DEBUG] {name}: 날짜 필터링 중 오류 - {e}")
+            print(f"🔍 [DEBUG] df.index 타입: {type(df.index)}")
+            print(f"🔍 [DEBUG] df.index.dtype: {df.index.dtype}")
+            print(f"🔍 [DEBUG] start_date 타입: {type(start_date)}, end_date 타입: {type(end_date)}")
+            if not df.empty:
+                print(f"🔍 [DEBUG] df.index 첫 5개: {df.index[:5]}")
+            return []
+
+        print(f"🔍 [DEBUG] {name}: target_df 크기={len(target_df)}, 기간={start_date}~{end_date}")
+        
+        if cross_type in ['golden', 'both']:
+            golden_count = is_golden[target_df.index].sum()
+            print(f"🔍 [DEBUG] {name}: 골든크로스 발견={golden_count}개")
+            
+        if cross_type in ['dead', 'both']:
+            dead_count = is_dead[target_df.index].sum()
+            print(f"🔍 [DEBUG] {name}: 데드크로스 발견={dead_count}개")
 
         if cross_type in ['golden', 'both']:
-            golden_crosses = target_df[is_golden.loc[target_df.index]]
+            golden_crosses = target_df[is_golden[target_df.index]]
             for date, row in golden_crosses.iterrows():
                 found_crosses.append({
                     'name': name,
@@ -974,7 +1065,7 @@ def find_crosses_for_stock(
                 })
 
         if cross_type in ['dead', 'both']:
-            dead_crosses = target_df[is_dead.loc[target_df.index]]
+            dead_crosses = target_df[is_dead[target_df.index]]
             for date, row in dead_crosses.iterrows():
                 found_crosses.append({
                     'name': name,
@@ -1025,17 +1116,85 @@ def detect_moving_average_cross(
             - output_format='simple': {종목명: [날짜1, 날짜2]} 형태의 딕셔너리
             - 그 외: 발생 내역 리스트 (List[Dict])
     """
+    print(f"🔍 [DEBUG] detect_moving_average_cross 함수로 전달받은 cross_type: {cross_type}")
+    
+    # 함수 매개변수 전체 검증
+    print(f"🔍 [DEBUG] 함수 매개변수 검증:")
+    print(f"  - start_date: {start_date} (type: {type(start_date)}, is None: {start_date is None})")
+    print(f"  - end_date: {end_date} (type: {type(end_date)}, is None: {end_date is None})")
+    print(f"  - ticker: {ticker} (type: {type(ticker)}, is None: {ticker is None})")
+    print(f"  - name: {name} (type: {type(name)}, is None: {name is None})")
+    print(f"  - short_period: {short_period} (type: {type(short_period)}, is None: {short_period is None})")
+    print(f"  - long_period: {long_period} (type: {type(long_period)}, is None: {long_period is None})")
+    print(f"  - market: {market} (type: {type(market)}, is None: {market is None})")
+    print(f"  - cross_type: {cross_type} (type: {type(cross_type)}, is None: {cross_type is None})")
+    print(f"  - output_format: {output_format} (type: {type(output_format)}, is None: {output_format is None})")
+    
+    # 날짜 유효성 검사 - 안전한 방식으로 체크
+    print(f"🔍 [DEBUG] 날짜 유효성 검사 시작")
+    
+    if start_date is None or end_date is None:
+        raise ValueError(f"start_date와 end_date는 필수입니다. start_date={start_date}, end_date={end_date}")
+    
+    if str(start_date).strip() == "" or str(end_date).strip() == "":
+        raise ValueError(f"start_date와 end_date는 공백일 수 없습니다. start_date='{start_date}', end_date='{end_date}'")
+    
+    print(f"🔍 [DEBUG] 날짜 문자열 검사 통과")
+    
+    # period 유효성 검사 - 안전한 방식으로 체크  
+    print(f"🔍 [DEBUG] period 유효성 검사 시작")
+    
+    if short_period is None or long_period is None:
+        raise ValueError(f"short_period와 long_period는 필수입니다. short_period={short_period}, long_period={long_period}")
+    
+    try:
+        short_period = int(short_period)
+        long_period = int(long_period)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"period는 정수여야 합니다. short_period={short_period}, long_period={long_period}, 오류: {e}")
+    
     if short_period >= long_period:
-        raise ValueError("short_period는 long_period보다 작아야 합니다.")
+        raise ValueError(f"short_period는 long_period보다 작아야 합니다. short_period={short_period}, long_period={long_period}")
+    
+    print(f"🔍 [DEBUG] period 검사 통과 - short_period={short_period}, long_period={long_period}")
 
-    start_dt = pd.to_datetime(start_date)
-    end_dt = pd.to_datetime(end_date)
+    # 날짜 변환 시도
+    print(f"🔍 [DEBUG] pd.to_datetime 변환 시작")
+    try:
+        start_dt = pd.to_datetime(start_date)
+        print(f"🔍 [DEBUG] start_dt 변환 성공: {start_dt} (type: {type(start_dt)})")
+        
+        end_dt = pd.to_datetime(end_date)
+        print(f"🔍 [DEBUG] end_dt 변환 성공: {end_dt} (type: {type(end_dt)})")
+    except Exception as e:
+        print(f"❌ [DEBUG] pd.to_datetime 변환 오류: {e}")
+        raise ValueError(f"날짜 형식 오류: {e}")
+    
+    print(f"🔍 [DEBUG] pd.isna 검사 시작")
+    try:
+        start_dt_isna = pd.isna(start_dt)
+        end_dt_isna = pd.isna(end_dt)
+        print(f"🔍 [DEBUG] pd.isna 결과 - start_dt_isna: {start_dt_isna}, end_dt_isna: {end_dt_isna}")
+        
+        if start_dt_isna or end_dt_isna:
+            raise ValueError(f"유효하지 않은 날짜입니다. start_date={start_date}, end_date={end_date}")
+    except Exception as e:
+        print(f"❌ [DEBUG] pd.isna 검사 오류: {e}")
+        raise ValueError(f"날짜 유효성 검사 오류: {e}")
+    
+    print(f"🔍 [DEBUG] 모든 검증 완료 - start_dt: {start_dt}, end_dt: {end_dt}")
 
     # --- 단일 종목 분석 ---
     if ticker or name:
+        print(f"🔍 [DEBUG] 단일 종목 분석 시작 - ticker: {ticker}, name: {name}")
+        
         stock_code = ticker
         stock_name = name
+        
+        print(f"🔍 [DEBUG] 초기 설정 - stock_code: {stock_code}, stock_name: {stock_name}")
+        
         if not stock_code:
+            print(f"🔍 [DEBUG] ticker가 없어서 name으로 검색: {name}")
             try:
                 stock_list = fdr.StockListing(market)
                 stock_info = stock_list[stock_list['Name'] == name]
@@ -1043,11 +1202,39 @@ def detect_moving_average_cross(
                     raise ValueError(f"'{name}'에 해당하는 종목을 찾을 수 없습니다.")
                 stock_code = stock_info.iloc[0]['Code']
                 stock_name = stock_info.iloc[0]['Name']
+                print(f"🔍 [DEBUG] 종목 코드 검색 성공 - stock_code: {stock_code}, stock_name: {stock_name}")
             except Exception as e:
-                print(f"종목 코드 검색 오류: {e}")
+                print(f"❌ [DEBUG] 종목 코드 검색 오류: {e}")
                 return 0 if output_format == 'count' else []
 
-        crosses = find_crosses_for_stock(stock_code, stock_name, start_dt, end_dt, short_period, long_period, cross_type)
+        # 변수 유효성 최종 검사
+        if not stock_code or not stock_name:
+            print(f"❌ [DEBUG] 종목 정보 부족 - stock_code: {stock_code}, stock_name: {stock_name}")
+            return 0 if output_format == 'count' else []
+            
+        if start_dt is None or end_dt is None:
+            print(f"❌ [DEBUG] 날짜 정보 부족 - start_dt: {start_dt}, end_dt: {end_dt}")
+            return 0 if output_format == 'count' else []
+            
+        print(f"🔍 [DEBUG] find_crosses_for_stock 호출 준비:")
+        print(f"  - stock_code: {stock_code} (type: {type(stock_code)})")
+        print(f"  - stock_name: {stock_name} (type: {type(stock_name)})")
+        print(f"  - start_dt: {start_dt} (type: {type(start_dt)})")
+        print(f"  - end_dt: {end_dt} (type: {type(end_dt)})")
+        print(f"  - short_period: {short_period} (type: {type(short_period)})")
+        print(f"  - long_period: {long_period} (type: {type(long_period)})")
+        print(f"  - cross_type: {cross_type} (type: {type(cross_type)})")
+
+        try:
+            print(f"🔍 [DEBUG] find_crosses_for_stock 호출 시작")
+            crosses = find_crosses_for_stock(stock_code, stock_name, start_dt, end_dt, short_period, long_period, cross_type)
+            print(f"🔍 [DEBUG] find_crosses_for_stock 호출 완료 - 결과 개수: {len(crosses) if crosses else 0}")
+        except Exception as e:
+            print(f"❌ [DEBUG] find_crosses_for_stock 호출 오류: {e}")
+            print(f"❌ [DEBUG] 오류 타입: {type(e)}")
+            import traceback
+            print(f"❌ [DEBUG] 상세 오류:\n{traceback.format_exc()}")
+            return 0 if output_format == 'count' else []
 
         if output_format == 'count':
             return len(crosses)

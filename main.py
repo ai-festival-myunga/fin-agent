@@ -3,12 +3,9 @@ import traceback
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Header
 from pydantic import BaseModel
-from typing import Dict
 from contextlib import asynccontextmanager
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse 
 from typing import Optional
-
-app = FastAPI()
 
 from utils.state import AgentState
 
@@ -48,6 +45,8 @@ async def lifespan(app: FastAPI):
             workflow.add_node("get_extreme_stock", nodes.get_extreme_stock_node)
             workflow.add_node("get_stocks_by_multiple_criteria", nodes.get_stocks_by_multiple_criteria_node)
             workflow.add_node("generate_response", nodes.generate_response_node)
+            workflow.add_node("get_daily_news", nodes.get_daily_news_node) # nodes.py의 get_daily_news_node
+            workflow.add_node("search_keyword_news", nodes.search_keyword_news_node) # nodes.py의 search_keyword_news_node
 
             # --- 모든 엣지 연결 ---
             tool_nodes = [
@@ -57,9 +56,16 @@ async def lifespan(app: FastAPI):
                 "get_stocks_by_criteria", "get_stock_count", "get_market_index",
                 "get_market_trading_amount", "get_extreme_stock", "get_stocks_by_multiple_criteria"
             ]
+            tool_nodes.append("get_daily_news")
+            tool_nodes.append("search_keyword_news")
             workflow.add_edge(START, "analyze_intent")
             conditional_map = {name: name for name in tool_nodes}
             conditional_map["generate_response"] = "generate_response"
+            
+            # 뉴스 관련 intent -> node 매핑 추가
+            conditional_map["today_news"] = "get_daily_news"
+            conditional_map["stock_news"] = "search_keyword_news"
+            
             workflow.add_conditional_edges(
                 "analyze_intent",
                 lambda state: state.get("intent", "generate_response"),

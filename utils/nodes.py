@@ -800,6 +800,27 @@ def generate_response_node(state: AgentState) -> AgentState:
         else:
             final_answer = "모든 조건을 만족하는 종목이 없습니다."
     
+    elif intent == "today_news":
+        print(f"DEBUG: generate_response_node - intent: {intent}")
+        news_titles = state.get("filtered_stocks", [])
+        print(f"DEBUG: generate_response_node - filtered_stocks 타입: {type(news_titles)}")
+        print(f"DEBUG: generate_response_node - filtered_stocks 내용: {news_titles}")
+        
+        if news_titles and len(news_titles) > 0:
+            print(f"DEBUG: 뉴스 제목 수: {len(news_titles)}")
+            final_answer = f"오늘의 주요 뉴스:\n" + f"\n".join([f"• {title}" for title in news_titles])
+        else:
+            final_answer = "오늘의 뉴스를 찾지 못했습니다."
+        
+        print(f"DEBUG: 최종 답변: {final_answer}")
+
+    elif intent == "stock_news":
+        news_titles = state.get("filtered_stocks", [])
+        if news_titles and len(news_titles) > 0:
+            final_answer = f"관련 뉴스:\n" + f"\n".join([f"• {title}" for title in news_titles])
+        else:
+            final_answer = "관련 뉴스를 찾지 못했습니다."
+    
     elif intent == "general_question":
         final_answer = "다시 말씀해주시겠습니까?"
     
@@ -823,31 +844,61 @@ def get_daily_news_node(state: AgentState) -> AgentState:
     params: {"limit": int}
     """
     print("DEBUG: get_daily_news_node 실행 중...")
-    params = state.get("params", {})
     
-    # tools.fetch_today_news 함수 호출
-    # 이 함수는 웹 스크래핑 기반이므로 실패할 가능성이 높음을 인지해야 합니다.
-    news_list = tools.fetch_today_news() 
-    
-    limit = params.get("limit", 5)
-    # news_list가 유효한 리스트인지 확인 후 슬라이싱
-    news_list_limited = news_list[:limit] if isinstance(news_list, list) else []
-
-    state["tool_result"] = news_list_limited
-    print(f"DEBUG: get_daily_news_node 완료. 찾은 뉴스 {len(news_list_limited)}개.")
-    return state
+    try:
+        # tools.fetch_today_news() 호출 및 결과 확인
+        news_list = tools.fetch_today_news()
+        print(f"DEBUG: fetch_today_news() 반환값 타입: {type(news_list)}")
+        print(f"DEBUG: fetch_today_news() 반환값: {news_list}")
+        
+        # 데이터 처리
+        limit = state.get("params", {}).get("limit", 5)
+        news_list_limited = news_list[:limit] if isinstance(news_list, list) else []
+        
+        # AgentState에 정의된 필드 사용 (뉴스 제목만 추출)
+        news_titles = []
+        for news in news_list_limited:
+            if isinstance(news, dict) and "title" in news:
+                news_titles.append(news["title"])
+            elif isinstance(news, str):
+                news_titles.append(news)
+        
+        state["filtered_stocks"] = news_titles
+        
+        # 상세 디버깅 정보
+        print(f"DEBUG: news_list_limited 타입: {type(news_list_limited)}")
+        print(f"DEBUG: 추출된 뉴스 제목: {news_titles}")
+        print(f"DEBUG: state['filtered_stocks'] 저장 완료: {len(news_titles)}개")
+        
+        return state
+        
+    except Exception as e:
+        print(f"ERROR: get_daily_news_node 오류: {e}")
+        state["filtered_stocks"] = []
+        return state
 
 # 2. '키워드 뉴스'를 검색하는 노드: search_naver_news_api 함수 활용
 def search_keyword_news_node(state: AgentState) -> AgentState:
     """
     특정 키워드에 대한 뉴스 기사를 검색하는 노드.
-    이는 네이버 뉴스 검색 API 기반의 tools.search_naver_news_api를 사용하며 안정적입니다.
-    params: {"keyword": str, "limit": int}
+    company_name을 우선 사용하고, 없으면 params.keyword를 fallback으로 사용.
     """
     print("DEBUG: search_keyword_news_node 실행 중...")
-    params = state.get("params", {})
-    search_keyword = params.get("keyword") # 'keyword' 파라미터 사용
-    limit = params.get("limit", 5) # 기본 5개 기사
+    
+    # 1. company_name을 우선 키워드로 사용
+    search_keyword = state.get("company_name")
+    if search_keyword and search_keyword != "없음":
+        print(f"DEBUG: company_name을 키워드로 사용: {search_keyword}")
+    else:
+        # 2. company_name이 없으면 params.keyword를 fallback으로 사용
+        params = state.get("params", {})
+        search_keyword = params.get("keyword")
+        if search_keyword:
+            print(f"DEBUG: params.keyword를 키워드로 사용: {search_keyword}")
+        else:
+            print("DEBUG: 사용 가능한 키워드가 없습니다. 뉴스 검색을 건너뜀.")
+    
+    limit = state.get("params", {}).get("limit", 5)  # 기본 5개 기사
 
     news_list = []
     if search_keyword:
@@ -855,11 +906,18 @@ def search_keyword_news_node(state: AgentState) -> AgentState:
         news_list = tools.search_naver_news_api(
             keyword=search_keyword, 
             display_count=limit, 
-            sort_type="date" # 최신순으로 정렬
+            sort_type="date"  # 최신순으로 정렬
         )
-    else:
-        print("DEBUG: search_keyword_news_node: 'keyword' 파라미터가 없습니다. 뉴스 검색을 건너뜀.")
-        
-    state["tool_result"] = news_list 
-    print(f"DEBUG: search_keyword_news_node 완료. 찾은 뉴스 {len(news_list)}개.")
+        print(f"DEBUG: 네이버 뉴스 API로 '{search_keyword}' 검색 완료: {len(news_list)}개 기사 발견")
+    
+    # AgentState에 정의된 필드 사용 (뉴스 제목만 추출)
+    news_titles = []
+    for news in news_list:
+        if isinstance(news, dict) and "title" in news:
+            news_titles.append(news["title"])
+        elif isinstance(news, str):
+            news_titles.append(news)
+    
+    state["filtered_stocks"] = news_titles
+    print(f"DEBUG: search_keyword_news_node 완료. 찾은 뉴스 {len(news_titles)}개.")
     return state

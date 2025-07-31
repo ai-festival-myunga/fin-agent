@@ -1447,35 +1447,56 @@ def get_stocks_by_multiple_criteria(
 
 
 def fetch_today_news() -> List[Dict[str, str]]:
-    """
-    네이버 금융 뉴스 메인 페이지에서 최신 뉴스 기사를 가져옵니다.
-    """
+    """네이버 금융 뉴스 메인 페이지에서 최신 뉴스 기사를 가져옵니다."""
     url = "https://finance.naver.com/news/mainnews.naver"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"}
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     
     try:
-        resp = requests.get(url, headers=headers, timeout=10) # 타임아웃 추가
-        resp.raise_for_status() # HTTP 오류가 발생하면 예외 발생
+        print(f"DEBUG: 뉴스 스크래핑 시작 - URL: {url}")
+        resp = requests.get(url, headers=headers, timeout=10)
+        resp.raise_for_status()
+        print(f"DEBUG: HTTP 응답 성공 - 상태코드: {resp.status_code}")
+        
     except requests.exceptions.RequestException as e:
-        print(f"Error fetching news: {e}")
+        print(f"ERROR: 뉴스 스크래핑 HTTP 오류: {e}")
         return []
 
     soup = BeautifulSoup(resp.text, "html.parser")
-
-    # 스크린샷과 이전 대화에서 확인된 가장 유력한 셀렉터
-    # ".newsList dd.articleSubject a" 또는 ".mainNewsList dd.articleSubject a"
-    # 두 가지 가능성을 모두 시도해보고, 먼저 찾아지는 것을 사용합니다.
-
-    items = soup.select(".newsList dd.articleSubject a")
+    
+    # 여러 셀렉터 시도
+    selectors = [
+        ".newsList dd.articleSubject a",
+        ".mainNewsList dd.articleSubject a", 
+        ".articleSubject a",
+        "dd a"  # 백업 셀렉터
+    ]
+    
+    items = []
+    for selector in selectors:
+        items = soup.select(selector)
+        print(f"DEBUG: 셀렉터 '{selector}': {len(items)}개 발견")
+        if items:
+            break
+    
     if not items:
-        items = soup.select(".mainNewsList dd.articleSubject a")
+        print("WARNING: 뉴스 아이템이 발견되지 않았습니다.")
+        return []
 
     news_list = []
-    for a in items:
-        title = a.get_text(strip=True)
-        link = "https://finance.naver.com" + a["href"]
-        news_list.append({"title": title, "url": link})
+    for i, a in enumerate(items[:10]):  # 최대 10개만 처리
+        try:
+            title = a.get_text(strip=True)
+            href = a.get("href", "")
+            if href:
+                link = "https://finance.naver.com" + href if not href.startswith("http") else href
+                news_item = {"title": title, "url": link}
+                news_list.append(news_item)
+                print(f"DEBUG: 뉴스 {i+1} 추가: {title[:50]}...")
+        except Exception as e:
+            print(f"WARNING: 뉴스 {i+1} 처리 중 오류: {e}")
+            continue
     
+    print(f"DEBUG: 총 {len(news_list)}개 뉴스 수집 완료")
     return news_list
 
 

@@ -1,3 +1,4 @@
+import os
 import requests
 import json
 from bs4 import BeautifulSoup
@@ -10,6 +11,9 @@ import pandas_ta as ta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pandas.tseries.offsets import BDay
 from collections import defaultdict
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 def get_n_business_days_ago(n):
@@ -1501,10 +1505,10 @@ def fetch_today_news() -> List[Dict[str, str]]:
 
 
 # -----------------------------------------------------------------------------
-# !!! 필독: 여기에 발급받은 클라이언트 ID와 Secret을 입력해야 합니다 !!!
+# 네이버 API 키는 .env 파일에서 환경변수로 로드됩니다
 # -----------------------------------------------------------------------------
-NAVER_CLIENT_ID = "MxAr9lzsdqg20nYxHldA"     # 본인의 클라이언트 ID로 변경
-NAVER_CLIENT_SECRET = "6x4G6Y8bA1" # 본인의 클라이언트 Secret으로 변경
+NAVER_CLIENT_ID = os.getenv("NAVER_CLIENT_ID")
+NAVER_CLIENT_SECRET = os.getenv("NAVER_CLIENT_SECRET")
 # -----------------------------------------------------------------------------
 
 def search_naver_news_api(keyword: str, display_count: int = 10, sort_type: str = "date") -> List[Dict[str, str]]:
@@ -1522,8 +1526,8 @@ def search_naver_news_api(keyword: str, display_count: int = 10, sort_type: str 
     """
     # print(f"--- 네이버 뉴스 API로 '{keyword}' 뉴스 검색 시작 (최대 {display_count}건, 정렬: {sort_type}) ---")
 
-    if NAVER_CLIENT_ID == "YOUR_NAVER_CLIENT_ID" or NAVER_CLIENT_SECRET == "YOUR_NAVER_CLIENT_SECRET":
-        print("오류: NAVER_CLIENT_ID 또는 NAVER_CLIENT_SECRET을 본인의 값으로 변경해주세요.")
+    if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET:
+        print("오류: NAVER_CLIENT_ID 또는 NAVER_CLIENT_SECRET 환경변수가 설정되지 않았습니다.")
         return []
 
     url = "https://openapi.naver.com/v1/search/news.json"

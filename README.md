@@ -231,12 +231,16 @@ print(response.json())
 ### 데이터셋 생성
 **Naver CLOVA X**를 활용하여 한국 주식에서 사용되는 애매한 표현에 대한 예시 질문과 의미 해석 방법과 어떻게 로직이 실행되어야 하는지 담은 데이터셋을 생성했습니다.
 
+
+이 파인튜닝된 모델을 활용하여 은어/모호한 표현에 대해 더욱 넓게 이해합니다.
+
 ### 파인튜닝 데이터 (data.csv)
 
 | Text | Completion |
 |------|------------|
 | 오늘 떡상한 종목들 보여줘. | *해석: '떡상'은 주가가 매우 큰 폭으로 급등했음을 의미하는 은어. 상한가에 근접하거나 최소 15% 이상 상승한 경우로 정의함. \| 정량적 조건: 당일 등락률 15% 이상 \| Intent 연결: get_stocks_by_criteria \| Parameters: {'criteria_price_type': 'change_rate', 'min_val': 15}* |
 | 요즘 동전주 뭐있어? | *해석: '동전주'는 주가가 1,000원 미만인 주식을 지칭하는 은어. \| 정량적 조건: 현재가 < 1,000원 \| Intent 연결: get_stocks_by_criteria \| Parameters: {'criteria_price_type': 'price', 'max_val': 999}* |
+
 
 
 ## 🏗️ 아키텍처
@@ -248,6 +252,7 @@ print(response.json())
 - **Data Source**: yfinance, FinanceDataReader
 - **Deployment**: Google Cloud Run
 - **Analysis**: pandas-ta, pandas
+- **Web Crawling**: BeautifulSoup
 
 ### 프로젝트 구조
 ```

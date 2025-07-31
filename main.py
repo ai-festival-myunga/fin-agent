@@ -65,6 +65,7 @@ async def lifespan(app: FastAPI):
             # 뉴스 관련 intent -> node 매핑 추가
             conditional_map["today_news"] = "get_daily_news"
             conditional_map["stock_news"] = "search_keyword_news"
+            conditional_map["category_news"] = "search_keyword_news"
             
             workflow.add_conditional_edges(
                 "analyze_intent",

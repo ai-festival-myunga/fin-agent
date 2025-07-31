@@ -77,6 +77,9 @@ class AgentState(TypedDict):
     criteria_list: Optional[List[dict]]  # 복합 조건 리스트
     multiple_criteria_stocks: Optional[List[str]]  # 복합 조건 만족 종목들
     
+    # 뉴스 관련 필드들
+    category_keyword: Optional[str]  # 분야별 뉴스 검색 키워드
+    
     # 이동평균 크로스 분석 필드들
     short_period: Optional[int]  # 단기 이동평균 기간 (기본값: 5)
     long_period: Optional[int]   # 장기 이동평균 기간 (기본값: 20)

@@ -821,6 +821,14 @@ def generate_response_node(state: AgentState) -> AgentState:
         else:
             final_answer = "관련 뉴스를 찾지 못했습니다."
     
+    elif intent == "category_news":
+        news_titles = state.get("filtered_stocks", [])
+        category_keyword = state.get("category_keyword", "해당 분야")
+        if news_titles and len(news_titles) > 0:
+            final_answer = f"{category_keyword} 관련 뉴스:\n" + f"\n".join([f"• {title}" for title in news_titles])
+        else:
+            final_answer = f"{category_keyword} 관련 뉴스를 찾지 못했습니다."
+    
     elif intent == "general_question":
         final_answer = "다시 말씀해주시겠습니까?"
     
@@ -881,7 +889,7 @@ def get_daily_news_node(state: AgentState) -> AgentState:
 def search_keyword_news_node(state: AgentState) -> AgentState:
     """
     특정 키워드에 대한 뉴스 기사를 검색하는 노드.
-    company_name을 우선 사용하고, 없으면 params.keyword를 fallback으로 사용.
+    company_name을 우선 사용하고, category_keyword, params.keyword 순으로 fallback 사용.
     """
     print("DEBUG: search_keyword_news_node 실행 중...")
     
@@ -890,13 +898,18 @@ def search_keyword_news_node(state: AgentState) -> AgentState:
     if search_keyword and search_keyword != "없음":
         print(f"DEBUG: company_name을 키워드로 사용: {search_keyword}")
     else:
-        # 2. company_name이 없으면 params.keyword를 fallback으로 사용
-        params = state.get("params", {})
-        search_keyword = params.get("keyword")
-        if search_keyword:
-            print(f"DEBUG: params.keyword를 키워드로 사용: {search_keyword}")
+        # 2. category_keyword를 두 번째 우선순위로 사용
+        search_keyword = state.get("category_keyword")
+        if search_keyword and search_keyword != "없음":
+            print(f"DEBUG: category_keyword를 키워드로 사용: {search_keyword}")
         else:
-            print("DEBUG: 사용 가능한 키워드가 없습니다. 뉴스 검색을 건너뜀.")
+            # 3. company_name과 category_keyword가 없으면 params.keyword를 fallback으로 사용
+            params = state.get("params", {})
+            search_keyword = params.get("keyword")
+            if search_keyword:
+                print(f"DEBUG: params.keyword를 키워드로 사용: {search_keyword}")
+            else:
+                print("DEBUG: 사용 가능한 키워드가 없습니다. 뉴스 검색을 건너뜀.")
     
     limit = state.get("params", {}).get("limit", 5)  # 기본 5개 기사
 

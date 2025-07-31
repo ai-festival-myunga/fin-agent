@@ -135,6 +135,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
     - `detect_moving_average_cross`: 골든크로스 또는 데드크로스 발생 종목이나 발생 횟수를 물어볼 때
     - `today_news`: 오늘 또는 금일의 뉴스를 요청할 때 ("오늘 뉴스", "금일 소식")
     - `stock_news`: 특정 종목의 뉴스를 요청할 때 ("삼성전자 뉴스", "카카오 관련 소식")
+    - `category_news`: 특정 분야/업종의 뉴스를 요청할 때 ("반도체 뉴스", "바이오 관련 소식", "자동차 업계 뉴스")
     - `general_question`: 위 의도에 해당하지 않거나 분석이 불가능한 모든 일반 질문
 
     ## 추출할 '핵심 정보(entities)' 필드 설명
@@ -173,6 +174,7 @@ def parse_intent_with_llm(user_query: str) -> dict:
         - `criteria_price_type`: (String) `get_stocks_by_criteria` 의도일 때만 사용. 조건 기준 ("open", "high", "low", "close", "volume", "change_rate").
         - `min_val`: (Number) `get_stocks_by_criteria` 의도일 때만 사용. 최소값 조건 (예: "10만원 이상" → 100000, "5% 이상" → 5).
         - `max_val`: (Number) `get_stocks_by_criteria` 의도일 때만 사용. 최대값 조건 (예: "20만원 이하" → 200000, "-10% 이하" → -10).
+        - `category_keyword`: (String) `category_news` 의도일 때만 사용. 뉴스 분야 키워드 ("반도체", "바이오", "자동차", "금융", "IT" 등).
         
     ## 중요: "이상/이하" 키워드 처리 규칙
     - "X 이상": min_val에 X 값 저장
@@ -208,6 +210,8 @@ def parse_intent_with_llm(user_query: str) -> dict:
             return "get_stocks_by_multiple_criteria"
         elif any(keyword in user_query for keyword in ['증가한', '급증한', '늘어난', '오른']):
             return "get_volume_change_stocks"
+        elif any(keyword in user_query for keyword in ['반도체', '바이오', '자동차', '금융', 'IT', '화학', '철강', '에너지']) and any(keyword in user_query for keyword in ['뉴스', '소식', '관련']):
+            return "category_news"
         return None
 
     # 키워드 기반 사전 판단 시도
@@ -356,6 +360,10 @@ def parse_intent_with_llm(user_query: str) -> dict:
         criteria_list = entities.get("criteria_list")
         if criteria_list is None:
             criteria_list = entities.get("parameters", {}).get("criteria_list")
+            
+        category_keyword = entities.get("category_keyword")
+        if category_keyword is None:
+            category_keyword = entities.get("parameters", {}).get("category_keyword")
         
         # ✅ 확실한 output_format 결정 로직 (LLM 파싱 무관하게 동작)
         detailed_keywords = ['자세히', '상세히', '구체적으로', '정확한 정보', '세부']
@@ -469,6 +477,28 @@ def parse_intent_with_llm(user_query: str) -> dict:
                         "threshold": int(volume_change_match.group(1))
                     })
         
+        # 6. 분야별 뉴스 자동 추론
+        category_keywords = {
+            "반도체": ["반도체", "칩", "메모리", "시스템반도체"],
+            "바이오": ["바이오", "제약", "의료", "헬스케어", "백신"],
+            "자동차": ["자동차", "현대차", "기아", "전기차", "자율주행"],
+            "금융": ["금융", "은행", "증권", "보험", "카드"],
+            "IT": ["IT", "소프트웨어", "게임", "인터넷", "플랫폼"],
+            "화학": ["화학", "석유화학", "정유", "배터리"],
+            "철강": ["철강", "포스코", "제철", "스테인리스"],
+            "에너지": ["에너지", "전력", "신재생", "태양광", "풍력"]
+        }
+        
+        # LLM이 이미 category_keyword를 추출하지 못한 경우에만 자동 추론 실행
+        if not category_keyword and (intent == "category_news" or any(keyword in user_query for keyword in ['뉴스', '소식']) and any(category in user_query for categories in category_keywords.values() for category in categories)):
+            intent = "category_news"
+            # 분야 키워드 추출
+            for main_category, sub_keywords in category_keywords.items():
+                if any(keyword in user_query for keyword in sub_keywords):
+                    category_keyword = main_category
+                    print(f"🔍 [DEBUG] 자동 추론으로 설정된 category_keyword: {category_keyword}")
+                    break
+        
         return {
             "intent": intent,
             "company_name": entities.get("company_name", "없음"),
@@ -497,7 +527,9 @@ def parse_intent_with_llm(user_query: str) -> dict:
             # Phase 3 새로운 필드들
             "extreme_type": extreme_type,
             "extreme_criteria": extreme_criteria,
-            "criteria_list": criteria_list
+            "criteria_list": criteria_list,
+            # 뉴스 관련 필드
+            "category_keyword": category_keyword
         }
         
     except (json.JSONDecodeError, ValueError, KeyError) as e:
@@ -620,6 +652,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
         extreme_criteria = parsed_json.get('extreme_criteria')
         criteria_list = parsed_json.get('criteria_list')
         
+        # 뉴스 관련 필드 추출
+        category_keyword = parsed_json.get('category_keyword')
+        
         # criteria_list에서 min_val, max_val, criteria_price_type 추출
         if criteria_list and isinstance(criteria_list, list) and len(criteria_list) > 0:
             first_criteria = criteria_list[0]
@@ -664,7 +699,9 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             # Phase 3 새로운 필드들
             "extreme_type": extreme_type,
             "extreme_criteria": extreme_criteria,
-            "criteria_list": criteria_list
+            "criteria_list": criteria_list,
+            # 뉴스 관련 필드
+            "category_keyword": category_keyword
         })
         
         print(f"🔍 [DEBUG] analyze_intent_node SUCCESS - start_date: {start_date}, end_date: {end_date}")
@@ -704,6 +741,8 @@ def analyze_intent_node(state: AgentState) -> AgentState:
             "extreme_type": None,
             "extreme_criteria": None,
             "criteria_list": None,
+            # 뉴스 관련 필드
+            "category_keyword": None,
             "step": "intent_analysis_failed",
             "success": False,
             "error_message": f"의도 분석 중 오류가 발생했습니다: {e}"
